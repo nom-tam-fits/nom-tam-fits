@@ -66,7 +66,7 @@ public interface ImageTiler {
      * one-dimensional array although the image will normally be multidimensional.
      * 
      * @param  start                          the pixels indices where the tile starts in the full image. The array
-     *                                            =hould contain a value for each image dimension.
+     *                                            should contain a value for each image dimension.
      * @param  lengths                        the tile size in pixels. The array should contain a value for each image
      *                                            dimension. For the supported 2D tiles, the values beyond the first two
      *                                            entries should be set to 1.
