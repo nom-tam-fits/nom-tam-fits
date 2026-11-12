@@ -12,6 +12,8 @@ Feature release with a security fix.
 ### Fixed
 
  - [#928] Fixed in-place `Data` rewrites could exceed the original storage space, thus possibly corrupting the HDU after. (by @tratimtrongvag)
+ 
+ - [#931] Fixed `StandardImageTiler.getTile()` having returned larger than expected arrays when steps were not all 1. (by @attipaci)
 
 ### Added
 
@@ -21,6 +23,8 @@ Feature release with a security fix.
  
  - [#924] Added `Data.getProjectedReadSize()` to return the expected size of a FITS data segment, as stored in the FITS, including both the regular n-dimensional data, as well as any data residing on the heap. While not exact, especially given the Java vs. FITS type differences, the returned value may provide a ballpark estimate of the memory requirements for loading FITS data into RAM. (by @attipaci)
  
+ - [?] Added `StandardImageTiler.getMultidimTile()` methods (fully and sparsely sampled variants), which return arrays of the same dimensionality as the image from which the tile is extracted from.
+ 
 ### Changed
 
  - [#924] `ImageTiler.getCompleteImage()`, and some variants of the `ImageTiler.getTile()` methods can now throw a `ReadBoundsException` also,  if the image or tile size exceeds the read bounds configured, or and `ArrayIndexOutOfBoundsException` if the tile is too big to fit into a flattened Java array. (by @attipaci, thanks to @NathanCss)
@@ -28,7 +32,7 @@ Feature release with a security fix.
  - [#924] `Data.read()`, `Data.ensureData()`, `StandardImageTile.getTile()` / `.getCompleteImage()`, and `CompressedImageTiler.getCompleteImage()`, now throw a `ReadBoundsException` if the requested image or tile size exceeds the image read size limit set by the user (via `FitsFactory.setImageReadSizeLimit(long)`), thus preventing the allocation image data larger than the previously specified limit. (by @attipaci, thanks to @NathanCss)
  
  - [#924] Simplified `FitsFactory` settings handling.
-
+ 
 
 ## [1.23.1] - 2026-11-01
 

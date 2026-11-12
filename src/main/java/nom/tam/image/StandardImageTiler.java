@@ -37,6 +37,7 @@ import java.io.IOException;
 import java.lang.reflect.Array;
 import java.util.Arrays;
 
+import nom.tam.fits.FitsException;
 import nom.tam.fits.FitsFactory;
 import nom.tam.fits.ReadBoundsException;
 import nom.tam.util.ArrayDataOutput;
@@ -365,18 +366,24 @@ public abstract class StandardImageTiler implements ImageTiler {
     /**
      * Fill the subset, jumping each step value to the next read.
      *
-     * @param  data        The memory-resident data image. This may be null if the image is to be read from a file. This
-     *                         should be a multidimensional primitive array.
-     * @param  o           The tile to be filled. This is a simple primitive array, or an ArrayDataOutput instance.
-     * @param  newDims     The dimensions of the full image.
-     * @param  corners     The indices of the corner of the image.
-     * @param  lengths     The dimensions of the subset.
-     * @param  steps       The number of steps to take until the next read in each axis.
+     * @param  data                     The memory-resident data image. This may be null if the image is to be read from
+     *                                      a file. This should be a multidimensional primitive array.
+     * @param  o                        The tile to be filled. This is a simple primitive array, or an ArrayDataOutput
+     *                                      instance.
+     * @param  newDims                  The dimensions of the full image.
+     * @param  corners                  The indices of the corner of the image.
+     * @param  lengths                  The dimensions of the subset.
+     * @param  steps                    The number of steps to take until the next read in each axis.
      *
-     * @throws IOException if the underlying stream failed
+     * @throws IllegalArgumentException if the arguments do not match the dimensionality of the image
+     * @throws IOException              if the underlying stream failed
      */
     protected void fillTile(Object data, Object o, int[] newDims, int[] corners, int[] lengths, int[] steps)
-            throws IOException {
+            throws IllegalArgumentException, IOException {
+
+        checkDims(corners);
+        checkDims(lengths);
+        checkDims(steps);
 
         int n = newDims.length;
         int[] posits = new int[n];
@@ -405,17 +412,11 @@ public abstract class StandardImageTiler implements ImageTiler {
         boolean hasNoOverlap = true;
 
         do {
-            // This implies there is some overlap
-            // in the last index (in conjunction
-            // with other tests)
-
+            // This implies there is some overlap in the last index (in conjunction with other tests)
             int mx = newDims.length - 1;
             boolean validSegment = posits[mx] + lengths[mx] >= 0 && posits[mx] < newDims[mx];
 
-            // Don't do anything for the current
-            // segment if anything but the
-            // last index is out of range.
-
+            // Don't do anything for the current segment if anything but the last index is out of range.
             if (validSegment) {
                 for (int i = 0; i < mx; i++) {
                     if (posits[i] < 0 || posits[i] >= newDims[i]) {
@@ -463,17 +464,22 @@ public abstract class StandardImageTiler implements ImageTiler {
     }
 
     @Override
-    public Object getCompleteImage() throws IOException {
+    public Object getCompleteImage() throws ReadBoundsException, IOException {
         if (randomAccessFile == null) {
             throw new IOException("Attempt to read from null file");
         }
 
-        long size = countPixels(new int[dims.length], dims, null) * ElementType.forClass(base).size();
-        if (size > FitsFactory.getReadBounds()) {
-            throw new ReadBoundsException("Image size (" + size + ") exceeds read size limit.");
+        long imageSize = ElementType.forClass(base).size();
+        for (int i = 0; i < dims.length; i++) {
+            imageSize *= dims[i];
         }
 
         long currentOffset = randomAccessFile.getFilePointer();
+        long max = FitsFactory.getReadBounds();
+        if (imageSize > max) {
+            throw new ReadBoundsException("Image size (" + imageSize + ") exceeds max. loadable size (" + max + ")");
+        }
+
         Object o = ArrayFuncs.newInstance(base, dims);
         randomAccessFile.seek(fileOffset);
         randomAccessFile.readImage(o);
@@ -489,76 +495,58 @@ public abstract class StandardImageTiler implements ImageTiler {
      */
     protected abstract Object getMemoryImage();
 
-    private long countPixels(int[] corners, int[] lengths, int[] steps) throws IOException {
-        if (steps == null) {
-            steps = new int[dims.length];
-            Arrays.fill(steps, 1);
-        }
-
-        if (corners.length != dims.length || lengths.length != dims.length || steps.length != dims.length) {
-            throw new IOException("Inconsistent sub-image request");
-        }
-
-        long pixels = 1L;
-        for (int i = 0; i < dims.length; i++) {
-            if (corners[i] < 0 || lengths[i] < 0 || corners[i] + lengths[i] > dims[i]) {
-                throw new IOException("Sub-image not within image");
-            }
-            if (steps[i] < 1) {
-                throw new IOException("Step value cannot be less than 1.");
-            }
-            pixels *= ((long) lengths[i] + steps[i] - 1) / steps[i];
-        }
-
-        return pixels;
+    @Override
+    public final Class<?> getImageType() {
+        return base;
     }
 
     @Override
-    public Object getTile(int[] corners, int[] lengths)
-            throws ArrayIndexOutOfBoundsException, ReadBoundsException, IOException {
-        final int[] steps = new int[corners.length];
-        Arrays.fill(steps, 1);
-        return getTile(corners, lengths, steps);
+    public final int getNumberOfDimensions() {
+        return dims.length;
     }
 
     @Override
-    public Object getTile(int[] corners, int[] lengths, int[] steps)
-            throws ArrayIndexOutOfBoundsException, ReadBoundsException, IOException {
-        int elementSize = ElementType.forClass(base).size();
+    public final int[] getImageDimensions() {
+        return Arrays.copyOf(dims, dims.length);
+    }
 
-        long pixels = countPixels(corners, lengths, steps);
-        if (pixels > Integer.MAX_VALUE) {
-            throw new ArrayIndexOutOfBoundsException("flattened tile does not fit into Java array");
-        }
-
-        long size = pixels * elementSize;
-
+    @Override
+    public void checkReadBounds(long count, int elementSize) throws IOException, ReadBoundsException {
         if (getMemoryImage() == null) {
-            if (size > FitsFactory.getReadBounds()) {
-                throw new ReadBoundsException("tile size (" + size + ") exceeds read size limit");
+            // data is not in memory...
+            if (randomAccessFile == null) {
+                throw new IOException("No data source for tile");
             }
+            ImageTiler.super.checkReadBounds(count, elementSize);
         }
-
-        Object outArray = ArrayFuncs.newInstance(base, (int) pixels);
-        getTile(outArray, corners, lengths, steps);
-        return outArray;
     }
 
     @Override
-    public void getTile(Object output, int[] corners, int[] lengths) throws IOException {
-        final int[] steps = new int[corners.length];
+    public Object getTile(int[] start, int[] lengths) throws ReadBoundsException, IOException {
+        final int[] steps = new int[start.length];
         Arrays.fill(steps, 1);
-        this.getTile(output, corners, lengths, steps);
+
+        int elementSize = ElementType.forClass(getImageType()).size();
+        long pixels = checkTileParms(start, lengths, steps);
+        checkReadBounds(pixels, elementSize);
+
+        Object array = ArrayFuncs.newInstance(getImageType(), (int) pixels);
+        getTile(array, start, lengths, steps);
+        return array;
     }
 
     @Override
     public void getTile(Object output, int[] corners, int[] lengths, int[] steps) throws IOException {
         Object data = getMemoryImage();
-
         if (data == null && randomAccessFile == null) {
-            throw new IOException("No data source for tile subset");
+            throw new IOException("No data source for tile");
         }
-
         fillTile(data, output, dims, corners, lengths, steps);
+    }
+
+    @Override
+    public void writeTile(ArrayDataOutput output, int[] corners, int[] lengths, int[] steps)
+            throws FitsException, IOException {
+        getTile(output, corners, lengths, steps);
     }
 }

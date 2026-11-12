@@ -40,6 +40,7 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
 import nom.tam.fits.Fits;
+import nom.tam.fits.FitsException;
 import nom.tam.fits.ImageHDU;
 import nom.tam.image.ImageTiler;
 import nom.tam.image.StandardImageTiler;
@@ -101,6 +102,35 @@ public class TilerTest {
                 if (tileOffset < length) {
                     sum0 += ((Number) Array.get(tile, tileOffset)).doubleValue();
                     sum1 += ((Number) Array.get(Array.get(data, j + y), i + x)).doubleValue();
+                }
+            }
+        }
+
+        Assertions.assertEquals(sum0, sum1, 0);
+    }
+
+    private void doTile2Sparse(String test, Object data, StandardImageTiler t, int x, int y, int nx, int ny)
+            throws Exception {
+
+        int stepx = 2, stepy = 3;
+
+        Object tile = t.getTile(new int[] {y, x}, new int[] {ny, nx}, new int[] {stepy, stepx});
+
+        nx = (nx + stepx - 1) / stepx;
+        ny = (ny + stepy - 1) / stepy;
+
+        int length = Array.getLength(tile);
+        Assertions.assertEquals(nx * ny, length);
+
+        float sum0 = 0.0F, sum1 = 0.0F;
+
+        for (int i = 0; i < nx; i++) {
+            for (int j = 0; j < ny; j++) {
+                int tileOffset = i + j * nx;
+                if (tileOffset < length) {
+                    double tval = ((Number) Array.get(tile, tileOffset)).doubleValue();
+                    double val = ((Number) Array.get(Array.get(data, stepy * j + y), stepx * i + x)).doubleValue();
+                    Assertions.assertEquals(val, tval, 0.0, "[" + i + ", " + j + "]");
                 }
             }
         }
@@ -224,25 +254,32 @@ public class TilerTest {
 
             StandardImageTiler t = h.getTiler();
             doTile("t1", data, t, 200, 200, 50, 50);
-            doTile2("t1", data, t, 200, 200, 50, 50);
-            doTile3("t1", data, t, 200, 200, 50, 50);
-            doTile("t2", data, t, 133, 133, 72, 26);
-            doTile2("t2", data, t, 133, 133, 72, 26);
-            doTile3("t2", data, t, 133, 133, 72, 26);
+            doTile2("t2", data, t, 200, 200, 50, 50);
+            doTile2Sparse("t2-sparse", data, t, 200, 200, 50, 50);
+            doTile3("t3", data, t, 200, 200, 50, 50);
+
+            doTile("t1.2", data, t, 133, 133, 72, 26);
+            doTile2("t2.2", data, t, 133, 133, 72, 26);
+            doTile2Sparse("t2.2-sparse", data, t, 133, 133, 72, 26);
+            doTile3("t3.2", data, t, 133, 133, 72, 26);
 
             h.getData().getKernel();
-            doTile("t3", data, t, 200, 200, 50, 50);
-            doTile2("t3", data, t, 200, 200, 50, 50);
-            doTile3("t3", data, t, 200, 200, 50, 50);
-            doTile("t4", data, t, 133, 133, 72, 26);
-            doTile2("t4", data, t, 133, 133, 72, 26);
-            doTile3("t4", data, t, 133, 133, 72, 26);
+            doTile("t1.3", data, t, 200, 200, 50, 50);
+            doTile2("t2.3", data, t, 200, 200, 50, 50);
+            doTile2Sparse("t2.3-sparse", data, t, 200, 200, 50, 50);
+            doTile3("t3.3", data, t, 200, 200, 50, 50);
+
+            doTile("t1.4", data, t, 133, 133, 72, 26);
+            doTile2("t2.4", data, t, 133, 133, 72, 26);
+            doTile2Sparse("t2.4-sparse", data, t, 133, 133, 72, 26);
+            doTile3("t3.4", data, t, 133, 133, 72, 26);
 
             Assertions.assertFalse(doTile("t5", data, t, 500, 500, 72, 26));
 
-            Assertions.assertThrows(IOException.class, () -> doTile2("t5", data, t, 500, 500, 72, 26));
-            Assertions.assertThrows(IOException.class, () -> doTile3("t5", data, t, 500, 500, 72, 26));
-            Assertions.assertThrows(IOException.class, () -> t.getTile(new int[] {10, 10}, new int[] {20}));
+            Assertions.assertThrows(FitsException.class, () -> doTile2("t2-exception", data, t, 500, 500, 72, 26));
+            Assertions.assertThrows(IOException.class, () -> doTile3("t3-exception", data, t, 500, 500, 72, 26));
+            Assertions.assertThrows(FitsException.class, () -> t.getTile(new int[] {-10, -10}, new int[] {20, 20}));
+            Assertions.assertThrows(FitsException.class, () -> t.getTile(new int[] {10, 10}, new int[] {20}));
         }
     }
 }
