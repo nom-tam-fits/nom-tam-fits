@@ -116,7 +116,7 @@ public class StandardImageTilerTest {
 
     @Test
     public void testFailedGetTileStep() {
-        Assertions.assertThrows(IOException.class,
+        Assertions.assertThrows(IllegalArgumentException.class,
                 () -> tiler.getTile(new int[] {0, 0}, new int[] {5, 5}, new int[] {1, -1}));
     }
 
