@@ -223,7 +223,7 @@ As of version __1.18__, all data classes of the library support deferred reading
 
 
 <a id="read-size-limit"></a>
-#### Setting a size limit for reads
+### Setting a size limit for reads
 
 Before you read data from FITS into memory, you might want to set the maximum size that you will allow to be allocated 
 and loaded into memory from the FITS input file or stream. This may be especially important if your application is an 
