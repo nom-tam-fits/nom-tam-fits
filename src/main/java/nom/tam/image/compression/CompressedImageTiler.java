@@ -246,10 +246,13 @@ public class CompressedImageTiler implements ImageTiler {
      * @throws FitsException  For any header read errors.
      */
     Object getDecompressedTileData(final int[] positions, final int[] tileDimensions) throws FitsException {
-        final int[] tileIndexes = getTileIndexes(positions, tileDimensions);
-        final int rowNumber = getRowNumber(tileIndexes);
+        int rowNumber = -1;
+        int slowTileIndex = -1;
 
         if (tileCache != null) {
+            final int[] tileIndexes = getTileIndexes(positions, tileDimensions);
+            rowNumber = getRowNumber(tileIndexes);
+            slowTileIndex = tileIndexes[tileIndexes.length - 1];
             final Object cached = tileCache.get(rowNumber);
             if (cached != null) {
                 return cached;
@@ -274,8 +277,7 @@ public class CompressedImageTiler implements ImageTiler {
         }
 
         final Object curled = ArrayFuncs.curl(decompressedArray, tileDimensions);
-        if (tileCache != null) {
-            final int slowTileIndex = tileIndexes[tileIndexes.length - 1];
+        if (tileCache != null && slowTileIndex >= 0) {
             final long tileBytes = (long) getTileSize() * getBaseType().size();
             tileCache.put(rowNumber, curled, slowTileIndex, tileBytes);
         }
