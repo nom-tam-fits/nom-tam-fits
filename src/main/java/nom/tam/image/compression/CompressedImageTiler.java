@@ -108,6 +108,9 @@ public class CompressedImageTiler implements ImageTiler {
 
     private final List<String> columnNames = new ArrayList<>();
 
+    /** Active only for the duration of a single streaming cutout ({@link #getTile(ArrayDataOutput, int[], int[], int[], int[])}). */
+    private DecompressedTileCache tileCache;
+
     /**
      * Only constructor. This will pull commonly accessed elements (header, data) from the HDU.
      *
@@ -149,6 +152,17 @@ public class CompressedImageTiler implements ImageTiler {
     void getTile(final ArrayDataOutput output, final int[] imageDimensions, final int[] corners, final int[] lengths,
             final int[] steps) throws IOException, FitsException {
 
+        tileCache = new DecompressedTileCache();
+        try {
+            getTileWithCache(output, imageDimensions, corners, lengths, steps);
+        } finally {
+            tileCache = null;
+        }
+    }
+
+    private void getTileWithCache(final ArrayDataOutput output, final int[] imageDimensions, final int[] corners,
+            final int[] lengths, final int[] steps) throws IOException, FitsException {
+
         final int n = imageDimensions.length;
         final int[] posits = new int[n];
 
@@ -162,6 +176,7 @@ public class CompressedImageTiler implements ImageTiler {
 
         System.arraycopy(corners, 0, posits, 0, n);
         final int[] tileDimensions = ArrayFuncs.reverseIndices(getTileDimensions());
+        final boolean rowWiseTileCompression = tileDimensions[0] == 1;
 
         do {
             // This implies there is some overlap
@@ -209,6 +224,13 @@ public class CompressedImageTiler implements ImageTiler {
                     tileRowPositions[mx] = tileRowPositions[mx] + tileReadLength;
                 }
             }
+            if (tileCache != null) {
+                if (rowWiseTileCompression) {
+                    tileCache.clear();
+                } else {
+                    tileCache.evictSlowTilesBehind(posits[0], tileDimensions[0]);
+                }
+            }
         } while (CompressedImageTiler.incrementPosition(corners, posits, lengths, steps));
         output.flush();
     }
@@ -224,6 +246,16 @@ public class CompressedImageTiler implements ImageTiler {
      * @throws FitsException  For any header read errors.
      */
     Object getDecompressedTileData(final int[] positions, final int[] tileDimensions) throws FitsException {
+        final int[] tileIndexes = getTileIndexes(positions, tileDimensions);
+        final int rowNumber = getRowNumber(tileIndexes);
+
+        if (tileCache != null) {
+            final Object cached = tileCache.get(rowNumber);
+            if (cached != null) {
+                return cached;
+            }
+        }
+
         final int compressedDataColumnIndex = columnNames.indexOf(Compression.COMPRESSED_DATA_COLUMN);
         final int uncompressedDataColumnIndex = columnNames.indexOf(Compression.UNCOMPRESSED_DATA_COLUMN);
         final int gZipCompressedDataColumnIndex = columnNames.indexOf(Compression.GZIP_COMPRESSED_DATA_COLUMN);
@@ -241,7 +273,13 @@ public class CompressedImageTiler implements ImageTiler {
             throw new FitsException("Nothing in row to read: (" + Arrays.deepToString(row) + ").");
         }
 
-        return ArrayFuncs.curl(decompressedArray, tileDimensions);
+        final Object curled = ArrayFuncs.curl(decompressedArray, tileDimensions);
+        if (tileCache != null) {
+            final int slowTileIndex = tileIndexes[tileIndexes.length - 1];
+            final long tileBytes = (long) getTileSize() * getBaseType().size();
+            tileCache.put(rowNumber, curled, slowTileIndex, tileBytes);
+        }
+        return curled;
     }
 
     int[] getTileIndexes(final int[] pixelPositions, final int[] tileDimensions) {

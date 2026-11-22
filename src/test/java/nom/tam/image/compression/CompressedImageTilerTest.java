@@ -79,7 +79,10 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Random;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -1235,6 +1238,82 @@ public class CompressedImageTilerTest {
             }
         }
 
+    }
+
+    @Test
+    public void decompressedTileCacheEvictsSlowTilesBehind() throws Exception {
+        final DecompressedTileCache cache = new DecompressedTileCache();
+        cache.put(0, new byte[] {1}, 0, 1);
+        cache.put(1, new byte[] {2}, 1, 1);
+        cache.put(2, new byte[] {3}, 2, 1);
+
+        cache.evictSlowTilesBehind(512, 512);
+        Assertions.assertNull(cache.get(0));
+        Assertions.assertNotNull(cache.get(1));
+        Assertions.assertNotNull(cache.get(2));
+
+        cache.evictSlowTilesBehind(1200, 512);
+        Assertions.assertNull(cache.get(1));
+        Assertions.assertNotNull(cache.get(2));
+
+        cache.clear();
+        Assertions.assertNull(cache.get(2));
+    }
+
+    @Test
+    public void decompressedTileCacheDecompressesEachTileOnce() throws Exception {
+        final File sourceFile = new File("src/test/resources/nom/tam/image/provided/m13real_rice.fits");
+        try (final Fits sourceFits = new Fits(sourceFile, true)) {
+            final CompressedImageHDU compressedImageHDU = (CompressedImageHDU) sourceFits.getHDU(1);
+            final int[] cornerStarts = new int[] {100, 100};
+            final int[] lengths = new int[] {100, 100};
+
+            final CompressedImageTiler dimensionsTiler = new CompressedImageTiler(compressedImageHDU);
+            final int[] tileDims = ArrayFuncs.reverseIndices(dimensionsTiler.getTileDimensions());
+            final int uniqueTiles = countUniqueCompressionTiles(dimensionsTiler, cornerStarts, lengths, tileDims);
+
+            final AtomicInteger decompressions = new AtomicInteger();
+            final CompressedImageTiler testSubject = new CompressedImageTiler(compressedImageHDU) {
+                @Override
+                Buffer decompressIntoBuffer(final Object[] row, final ByteBuffer compressed) throws FitsException {
+                    decompressions.incrementAndGet();
+                    return super.decompressIntoBuffer(row, compressed);
+                }
+            };
+
+            final ByteArrayOutputStream byteArrayOutputStream = new ByteArrayOutputStream();
+            try (final ArrayDataOutput arrayDataOutput = new FitsOutputStream(byteArrayOutputStream)) {
+                testSubject.getTile(arrayDataOutput, cornerStarts, lengths);
+            }
+
+            Assertions.assertEquals(uniqueTiles, decompressions.get(),
+                    "Each intersecting compression tile should decompress exactly once per cutout");
+            Assertions.assertEquals(lengths[0] * lengths[1] * dimensionsTiler.getBaseType().size(),
+                    byteArrayOutputStream.size());
+        }
+    }
+
+    private static int countUniqueCompressionTiles(final CompressedImageTiler tiler, final int[] corners,
+            final int[] lengths, final int[] tileDimensions) throws FitsException {
+        final int n = corners.length;
+        final int[] minTile = new int[n];
+        final int[] maxTile = new int[n];
+        for (int i = 0; i < n; i++) {
+            minTile[i] = corners[i] / tileDimensions[i];
+            maxTile[i] = (corners[i] + lengths[i] - 1) / tileDimensions[i];
+        }
+
+        final Set<Integer> rowNumbers = new HashSet<>();
+        final int[] pixelPos = new int[n];
+        for (int t0 = minTile[0]; t0 <= maxTile[0]; t0++) {
+            pixelPos[0] = t0 * tileDimensions[0];
+            for (int t1 = minTile[1]; t1 <= maxTile[1]; t1++) {
+                pixelPos[1] = t1 * tileDimensions[1];
+                final int[] indexes = tiler.getTileIndexes(pixelPos, tileDimensions);
+                rowNumbers.add(tiler.getRowNumber(indexes));
+            }
+        }
+        return rowNumbers.size();
     }
 
     @Test
