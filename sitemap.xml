@@ -190,6 +190,9 @@
         <loc>https://nom-tam-fits.github.io/nom-tam-fits/apidocs/nom/tam/fits/RandomGroupsHDU.html</loc>
     </url>
     <url>
+        <loc>https://nom-tam-fits.github.io/nom-tam-fits/apidocs/nom/tam/fits/ReadBoundsException.html</loc>
+    </url>
+    <url>
         <loc>https://nom-tam-fits.github.io/nom-tam-fits/apidocs/nom/tam/fits/TableData.html</loc>
     </url>
     <url>
@@ -317,6 +320,9 @@
     </url>
     <url>
         <loc>https://nom-tam-fits.github.io/nom-tam-fits/apidocs/nom/tam/fits/class-use/RandomGroupsHDU.html</loc>
+    </url>
+    <url>
+        <loc>https://nom-tam-fits.github.io/nom-tam-fits/apidocs/nom/tam/fits/class-use/ReadBoundsException.html</loc>
     </url>
     <url>
         <loc>https://nom-tam-fits.github.io/nom-tam-fits/apidocs/nom/tam/fits/class-use/TableData.html</loc>
@@ -1216,6 +1222,9 @@
         <loc>https://nom-tam-fits.github.io/nom-tam-fits/xref/nom/tam/fits/RandomGroupsHDU.html</loc>
     </url>
     <url>
+        <loc>https://nom-tam-fits.github.io/nom-tam-fits/xref/nom/tam/fits/ReadBoundsException.html</loc>
+    </url>
+    <url>
         <loc>https://nom-tam-fits.github.io/nom-tam-fits/xref/nom/tam/fits/TableData.html</loc>
     </url>
     <url>
@@ -2074,6 +2083,9 @@
         <loc>https://nom-tam-fits.github.io/nom-tam-fits/xref-test/nom/tam/fits/ProtectedFitsTest.html</loc>
     </url>
     <url>
+        <loc>https://nom-tam-fits.github.io/nom-tam-fits/xref-test/nom/tam/fits/ReadBoundsTest.html</loc>
+    </url>
+    <url>
         <loc>https://nom-tam-fits.github.io/nom-tam-fits/xref-test/nom/tam/fits/RepositionTest.html</loc>
     </url>
     <url>
@@ -2306,9 +2318,6 @@
     </url>
     <url>
         <loc>https://nom-tam-fits.github.io/nom-tam-fits/xref-test/nom/tam/fits/util/package-summary.html</loc>
-    </url>
-    <url>
-        <loc>https://nom-tam-fits.github.io/nom-tam-fits/xref-test/nom/tam/image/ImageTilerTest.html</loc>
     </url>
     <url>
         <loc>https://nom-tam-fits.github.io/nom-tam-fits/xref-test/nom/tam/image/StandardImageTilerTest.html</loc>

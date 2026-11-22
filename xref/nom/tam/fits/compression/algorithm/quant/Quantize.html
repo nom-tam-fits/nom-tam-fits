@@ -63,11 +63,11 @@
 <a class="jxr_linenumber" name="L55" href="#L55">55</a>  
 <a class="jxr_linenumber" name="L56" href="#L56">56</a>      <strong class="jxr_keyword">private</strong> <strong class="jxr_keyword">static</strong> <strong class="jxr_keyword">final</strong> <strong class="jxr_keyword">int</strong> N6 = 6;
 <a class="jxr_linenumber" name="L57" href="#L57">57</a>  
-<a class="jxr_linenumber" name="L58" href="#L58">58</a>      <strong class="jxr_keyword">private</strong> <strong class="jxr_keyword">static</strong> <strong class="jxr_keyword">final</strong> <strong class="jxr_keyword">double</strong> NOISE_2_MULTIPLICATOR = 1.0483579;
+<a class="jxr_linenumber" name="L58" href="#L58">58</a>      <strong class="jxr_keyword">private</strong> <strong class="jxr_keyword">static</strong> <strong class="jxr_keyword">final</strong> <strong class="jxr_keyword">double</strong> NOISE_2_MULTIPLIER = 1.0483579;
 <a class="jxr_linenumber" name="L59" href="#L59">59</a>  
-<a class="jxr_linenumber" name="L60" href="#L60">60</a>      <strong class="jxr_keyword">private</strong> <strong class="jxr_keyword">static</strong> <strong class="jxr_keyword">final</strong> <strong class="jxr_keyword">double</strong> NOISE_3_MULTIPLICATOR = 0.6052697;
+<a class="jxr_linenumber" name="L60" href="#L60">60</a>      <strong class="jxr_keyword">private</strong> <strong class="jxr_keyword">static</strong> <strong class="jxr_keyword">final</strong> <strong class="jxr_keyword">double</strong> NOISE_3_MULTIPLIER = 0.6052697;
 <a class="jxr_linenumber" name="L61" href="#L61">61</a>  
-<a class="jxr_linenumber" name="L62" href="#L62">62</a>      <strong class="jxr_keyword">private</strong> <strong class="jxr_keyword">static</strong> <strong class="jxr_keyword">final</strong> <strong class="jxr_keyword">double</strong> NOISE_5_MULTIPLICATOR = 0.1772048;
+<a class="jxr_linenumber" name="L62" href="#L62">62</a>      <strong class="jxr_keyword">private</strong> <strong class="jxr_keyword">static</strong> <strong class="jxr_keyword">final</strong> <strong class="jxr_keyword">double</strong> NOISE_5_MULTIPLIER = 0.1772048;
 <a class="jxr_linenumber" name="L63" href="#L63">63</a>  
 <a class="jxr_linenumber" name="L64" href="#L64">64</a>      <strong class="jxr_keyword">private</strong> <strong class="jxr_keyword">final</strong> <a name="QuantizeOption" href="../../../../../../nom/tam/fits/compression/algorithm/quant/QuantizeOption.html#QuantizeOption">QuantizeOption</a> parameter;
 <a class="jxr_linenumber" name="L65" href="#L65">65</a>  
@@ -540,9 +540,9 @@
 <a class="jxr_linenumber" name="L532" href="#L532">532</a>         minValue = Double.isFinite(xminval) ? xminval : 0.0;
 <a class="jxr_linenumber" name="L533" href="#L533">533</a>         maxValue = Double.isFinite(xmaxval) ? xmaxval : 0.0;
 <a class="jxr_linenumber" name="L534" href="#L534">534</a>         ngood = ngoodpix;
-<a class="jxr_linenumber" name="L535" href="#L535">535</a>         noise2 = NOISE_2_MULTIPLICATOR * xnoise2;
-<a class="jxr_linenumber" name="L536" href="#L536">536</a>         noise3 = NOISE_3_MULTIPLICATOR * xnoise3;
-<a class="jxr_linenumber" name="L537" href="#L537">537</a>         noise5 = NOISE_5_MULTIPLICATOR * xnoise5;
+<a class="jxr_linenumber" name="L535" href="#L535">535</a>         noise2 = NOISE_2_MULTIPLIER * xnoise2;
+<a class="jxr_linenumber" name="L536" href="#L536">536</a>         noise3 = NOISE_3_MULTIPLIER * xnoise3;
+<a class="jxr_linenumber" name="L537" href="#L537">537</a>         noise5 = NOISE_5_MULTIPLIER * xnoise5;
 <a class="jxr_linenumber" name="L538" href="#L538">538</a>     }
 <a class="jxr_linenumber" name="L539" href="#L539">539</a> 
 <a class="jxr_linenumber" name="L540" href="#L540">540</a>     <strong class="jxr_keyword">private</strong> <strong class="jxr_keyword">void</strong> swapElements(<strong class="jxr_keyword">double</strong>[] array, <strong class="jxr_keyword">int</strong> i, <strong class="jxr_keyword">int</strong> j) {
