@@ -437,7 +437,7 @@ public abstract class Data implements FitsElement {
     @Override
     public boolean rewriteable() {
         return input != null && getFileOffset() >= 0 && (getTrueSize() + FITS_BLOCK_SIZE_MINUS_ONE)
-                / FitsFactory.FITS_BLOCK_SIZE == (getTrueSize() + FITS_BLOCK_SIZE_MINUS_ONE) / FitsFactory.FITS_BLOCK_SIZE;
+                / FitsFactory.FITS_BLOCK_SIZE == (dataSize + FITS_BLOCK_SIZE_MINUS_ONE) / FitsFactory.FITS_BLOCK_SIZE;
     }
 
     /**
