@@ -9,6 +9,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 Feature release with a security fix.
 
+### Fixed
+
+ - [#928] Fixed in-place `Data` rewrites could exceed the original storage space, thus possibly corrupting the HDU after. (by @tratimtrongvag)
+
 ### Added
 
  - [#924] Added `setReadBounds(long)` / `getReadBounds()` methods to `FitsFactory`, and `FitsSettings`. The purpose of these methods is to allow the user to limit the size of allocations or inbound data transfers (e.g. into a fixed-sized buffer) when reading data from an input file or stream (either direcly or through an image tiler). This may be especially important for services that open FITS from user supplied streams as part of an online service. A tiny header alone may prescribe a huge image segment, data for which may or may not to follow in the stream. Unchecked, faked or corrupted headers could induce huge allocations, which would crash and bring down the service. Even in offline use, resource limits generally make it desirable to fail gracefully for overly large data segments instead than crashing with an `OutOfMemoryError` or some uncaught overflow exception. (by @attipaci, thanks to @NathanCss)
