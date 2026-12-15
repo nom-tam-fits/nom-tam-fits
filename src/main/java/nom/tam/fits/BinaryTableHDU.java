@@ -356,10 +356,32 @@ public class BinaryTableHDU extends TableHDU<BinaryTable> {
         return true;
     }
 
+    /**
+     * <p>
+     * Update the table descriptor in the header, from the table data. This ensures that modifications made to the table
+     * since the HDU creation are also reflected in the header description as well. Note, however, that this method
+     * updates only the essential column desvcriptions for the current columns, and that it does not remove header
+     * entries for columnds that may have been removed. As such, it may leave behind obsoleted header entries for
+     * deleted columns. So, if you delete columns from a binary table HDU, you are responsible for cleaning up
+     * afterwards.
+     * <p>
+     * <p>
+     * Note, that {@link #write(ArrayDataOutput)} will automatically call this method to ensure that the recorded data
+     * description matches the actual state of the table.
+     * </p>
+     * 
+     * @since 1.24
+     * 
+     * @see   #write(ArrayDataOutput)
+     */
+    public void updateHeader() {
+        myData.fillHeader(myHeader, false);
+    }
+
     // Need to tell header about the Heap before writing.
     @Override
     public void write(ArrayDataOutput out) throws FitsException {
-        myData.fillHeader(myHeader, false);
+        updateHeader();
         super.write(out);
     }
 }

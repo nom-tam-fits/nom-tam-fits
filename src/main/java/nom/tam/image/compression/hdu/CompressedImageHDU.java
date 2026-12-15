@@ -138,26 +138,32 @@ public class CompressedImageHDU extends BinaryTableHDU {
     static final Map<IFitsHeader, CompressedCard> UNCOMPRESSED_HEADER_MAPPING = new HashMap<>();
 
     /**
-     * Prepare a compressed image hdu for the specified image. the tile axis that are specified with -1 default to
+     * Creates a compressed image HDU for the specified image. The tile axes that are specified with &lt;=0 default to
      * tiling by rows. To actually perform the compression, you will next have to select the compression algorithm (and
      * optinally a quantization algorithm), then configure options for these, and finally call {@link #compress()} to
      * perform the compression. See the description of this class for more details.
      *
-     * @param  imageHDU      the image to compress
-     * @param  tileAxis      the requested tile sizes in pixels in x, y, z... order (i.e. opposite of the Java array
-     *                           indexing order!). The actual tile sizes that are set might be different, e.g. to fit
-     *                           within the image bounds and/or to conform to tiling conventions (esp. in more than 2
-     *                           dimensions).
+     * @param      imageHDU      the image to compress
+     * @param      tileAxis      the requested tile sizes in pixels in x, y, z... order (i.e. opposite of the Java array
+     *                               indexing order!). The actual tile sizes that are set might be different, e.g. to
+     *                               fit within the image bounds and/or to conform to tiling conventions (esp. in more
+     *                               than 2 dimensions). By the FITS definition, only the first two components may
+     *                               exceed 1. It may be <code>null</code> to use the default row-wise tiling.
      *
-     * @return               the prepared compressed image hdu.
+     * @return                   the prepared compressed image hdu.
      *
-     * @throws FitsException if the image could not be used to create a compressed image.
+     * @throws     FitsException if the tile is not equivalent to a 2D slice of the image, as required by the FITS
+     *                               standard, or if the image could not be used to create a compressed image.
      * 
-     * @see                  #asImageHDU()
-     * @see                  #setCompressAlgorithm(String)
-     * @see                  #setQuantAlgorithm(String)
-     * @see                  #getCompressOption(Class)
-     * @see                  #compress()
+     * @see                      ImageHDU#prepareCompressed(int, int)
+     * @see                      #asImageHDU()
+     * @see                      #setCompressAlgorithm(String)
+     * @see                      #setQuantAlgorithm(String)
+     * @see                      #getCompressOption(Class)
+     * @see                      #compress()
+     * 
+     * @deprecated               Use {@link ImageHDU#prepareCompressed(int, int)} instead for a more straighforward
+     *                               definition of the tile size.
      */
     public static CompressedImageHDU fromImageHDU(ImageHDU imageHDU, int... tileAxis) throws FitsException {
         Header header = new Header();
@@ -172,11 +178,13 @@ public class CompressedImageHDU extends BinaryTableHDU {
         Arrays.fill(tileSize, 1);
         tileSize[nm1] = size[nm1];
 
-        // Check and apply the requested tile sizes.
-        int n = Math.min(size.length, tileAxis.length);
-        for (int i = 0; i < n; i++) {
-            if (tileAxis[i] > 0) {
-                tileSize[nm1 - i] = Math.min(tileAxis[i], size[nm1 - i]);
+        if (tileAxis != null) {
+            // Check and apply the requested tile sizes.
+            int n = Math.min(size.length, tileAxis.length);
+            for (int i = 0; i < n; i++) {
+                if (tileAxis[i] > 0) {
+                    tileSize[nm1 - i] = Math.min(tileAxis[i], size[nm1 - i]);
+                }
             }
         }
 
@@ -192,6 +200,32 @@ public class CompressedImageHDU extends BinaryTableHDU {
         CompressedImageHDU compressedImageHDU = new CompressedImageHDU(header, compressedData);
         compressedData.prepareUncompressedData(imageHDU.getData().getData(), header);
         return compressedImageHDU;
+
+    }
+
+    /**
+     * Creates a compressed image HDU for the specified image, using the default row-wise tiling. To actually perform
+     * the compression, you will next have to select the compression algorithm (and optinally a quantization algorithm),
+     * then configure options for these, and finally call {@link #compress()} to perform the compression. See the
+     * description of this class for more details.
+     *
+     * @param  imageHDU      the image to compress
+     *
+     * @return               the prepared compressed image hdu.
+     *
+     * @throws FitsException if the image could not be used to create a compressed image.
+     * 
+     * @since                1.24
+     * 
+     * @see                  #fromImageHDU(ImageHDU, int...)
+     * @see                  #asImageHDU()
+     * @see                  #setCompressAlgorithm(String)
+     * @see                  #setQuantAlgorithm(String)
+     * @see                  #getCompressOption(Class)
+     * @see                  #compress()
+     */
+    public static CompressedImageHDU fromImageHDU(ImageHDU imageHDU) {
+        return fromImageHDU(imageHDU, null);
     }
 
     /**

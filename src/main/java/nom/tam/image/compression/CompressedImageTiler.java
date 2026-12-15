@@ -1,6 +1,7 @@
 package nom.tam.image.compression;
 
 import java.io.IOException;
+import java.lang.reflect.Array;
 import java.nio.Buffer;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
@@ -54,6 +55,8 @@ import nom.tam.image.StandardImageTiler;
 import nom.tam.image.compression.hdu.CompressedImageHDU;
 import nom.tam.util.ArrayDataOutput;
 import nom.tam.util.ArrayFuncs;
+import nom.tam.util.ByteBufferInputStream;
+import nom.tam.util.FitsInputStream;
 import nom.tam.util.type.ElementType;
 
 /**
@@ -85,17 +88,6 @@ public class CompressedImageTiler implements ImageTiler {
         init();
     }
 
-    CompressedImageTiler(Class<?> primitiveType, int[] imageSize) {
-        this(primitiveType, imageSize, imageSize);
-    }
-
-    CompressedImageTiler(Class<?> primitiveType, int[] imageSize, int[] tileSize) {
-        compressedImageHDU = null;
-        imageType = primitiveType;
-        dims = Arrays.copyOf(imageSize, imageSize.length);
-        tileDims = Arrays.copyOf(tileSize, tileSize.length);
-    }
-
     void init() {
         final int columnCount = compressedImageHDU.getData().getNCols();
         final Header header = compressedImageHDU.getHeader();
@@ -124,9 +116,36 @@ public class CompressedImageTiler implements ImageTiler {
     }
 
     @Override
+    public long checkTileParms(int[] start, int[] lengths, int[] steps) throws FitsException {
+        checkDims(start);
+        checkDims(lengths);
+        checkDims(steps);
+
+        long arraySize = 1L;
+
+        int[] imageSize = getImageDimensions();
+
+        // Unlike standard tiles, we allow the tile size to exceed the image bounds for compatibility reasons.
+        for (int i = 0; i < dims.length; i++) {
+            if (start[i] < 0 || lengths[i] < 0) {
+                throw new FitsException("start[" + i + "] = " + start[i] + ", length[" + i + "] = " + lengths[i]);
+            }
+
+            if (steps[i] < 1) {
+                throw new FitsException("Step value cannot be less than 1 (step[" + i + "] = " + steps[i] + ")");
+            }
+
+            long len = Math.min(lengths[i], imageSize[i] - start[i]);
+            arraySize *= (len + steps[i] - 1) / steps[i];
+        }
+
+        return arraySize;
+    }
+
+    @Override
     public void writeTile(final ArrayDataOutput output, final int[] corners, final int[] lengths, final int[] steps)
             throws FitsException, IOException {
-        // checkTileParms(corners, lengths, steps);
+        checkTileParms(corners, lengths, steps);
 
         final int n = dims.length;
         final int[] posits = new int[n];
@@ -197,24 +216,40 @@ public class CompressedImageTiler implements ImageTiler {
      * @throws FitsException For any header read errors.
      */
     Object getDecompressedTileData(final int[] positions) throws FitsException {
-        final int compressedDataColumnIndex = columnNames.indexOf(Compression.COMPRESSED_DATA_COLUMN);
-        final int uncompressedDataColumnIndex = columnNames.indexOf(Compression.UNCOMPRESSED_DATA_COLUMN);
-        final int gZipCompressedDataColumnIndex = columnNames.indexOf(Compression.GZIP_COMPRESSED_DATA_COLUMN);
-        final Object[] row = getRow(positions);
-        final Object decompressedArray;
+        final int compressedCol = columnNames.indexOf(Compression.COMPRESSED_DATA_COLUMN);
+        final int gzipCol = columnNames.indexOf(Compression.GZIP_COMPRESSED_DATA_COLUMN);
+        final int uncompressedCol = columnNames.indexOf(Compression.UNCOMPRESSED_DATA_COLUMN);
 
-        final byte[] compressedRowData = (byte[]) row[compressedDataColumnIndex];
-        if (compressedRowData.length > 0) {
-            decompressedArray = decompressRow(compressedDataColumnIndex, row);
-        } else if (gZipCompressedDataColumnIndex >= 0) {
-            decompressedArray = decompressRow(gZipCompressedDataColumnIndex, row);
-        } else if (uncompressedDataColumnIndex >= 0) {
-            decompressedArray = row[uncompressedDataColumnIndex];
-        } else {
-            throw new FitsException("Nothing in row to read: (" + Arrays.deepToString(row) + ").");
+        final Object[] row = getRow(positions);
+
+        if (compressedCol >= 0) {
+            final byte[] data = (byte[]) row[compressedCol];
+            if (data.length > 0) {
+                return ArrayFuncs.curl(decompressRow(compressedCol, row), tileDims);
+            }
         }
 
-        return ArrayFuncs.curl(decompressedArray, tileDims);
+        if (gzipCol >= 0) {
+            return ArrayFuncs.curl(decompressRow(gzipCol, row), tileDims);
+        }
+
+        if (uncompressedCol >= 0) {
+            System.err.println("HERE!");
+
+            byte[] data = (byte[]) row[uncompressedCol];
+            ByteBuffer buf = ByteBuffer.wrap(data);
+
+            try (ByteBufferInputStream bis = new ByteBufferInputStream(buf);
+                    FitsInputStream in = new FitsInputStream(bis)) {
+                Object array = Array.newInstance(imageType, tileDims);
+                in.readArrayFully(array);
+                return array;
+            } catch (IOException e) {
+                throw new FitsException(e.getMessage(), e);
+            }
+        }
+
+        throw new FitsException("No data found for tile");
     }
 
     int[] getTileIndexes(final int[] pixelPositions) {
@@ -224,7 +259,7 @@ public class CompressedImageTiler implements ImageTiler {
         for (int i = 0; i < n; i++) {
             // Positions and tile dimensions are in image index order (ZNAXISn reversed). Table rows use FITS axis
             // order (NAXIS1 varies fastest), so map each image axis to the corresponding FITS axis index.
-            tileIndexes[n - 1 - i] = pixelPositions[i] / tileDims[i];
+            tileIndexes[n - 1 - i] = pixelPositions[i] / getTileDim(i);
         }
 
         return tileIndexes;
@@ -326,6 +361,9 @@ public class CompressedImageTiler implements ImageTiler {
     Object[] getRow(final int[] positions) throws FitsException {
         final int[] tileIndexes = getTileIndexes(positions);
         final int rowNumber = getRowNumber(tileIndexes);
+        if (rowNumber > compressedImageHDU.getNRows()) {
+            throw new FitsException("No such row: " + rowNumber + " from " + compressedImageHDU.getNRows() + " rows");
+        }
         return compressedImageHDU.getRow(rowNumber);
     }
 
@@ -350,22 +388,22 @@ public class CompressedImageTiler implements ImageTiler {
      * @return         Multidimensional array of pixel corners
      */
     int[] getTileOffsets(final int[] corners) {
-        final int numberOfDimensions = getNumberOfDimensions();
-        final int[] tileOffsets = new int[numberOfDimensions];
+        final int ndim = getNumberOfDimensions();
+        final int[] tileOffsets = new int[ndim];
 
-        for (int i = 0; i < numberOfDimensions; i++) {
-            final int tileDimension = tileDims[i];
+        for (int i = 0; i < ndim; i++) {
+            final int tileDim = getTileDim(i);
             final int pixelOffset = corners[i];
-            if (pixelOffset % tileDimension == 0 || tileDimension == 1) {
+            if (tileDim <= 1 || pixelOffset % tileDim == 0) {
                 tileOffsets[i] = 0;
             } else {
-                final int currentTile = corners[i] / tileDims[i];
+                final int currentTile = corners[i] / tileDim;
                 final int lastTile = Math.max(0, currentTile - 1);
 
                 // Account for the zeroth index by adding another tile dimension at the end.
-                final int pixelsToEndOfLastTile = (lastTile * tileDimension) + tileDimension;
+                final int pixelsToEndOfLastTile = (lastTile * tileDim) + tileDim;
                 final int tileOffset;
-                if (pixelOffset < tileDimension) {
+                if (pixelOffset < tileDim) {
                     tileOffset = pixelOffset;
                 } else {
                     tileOffset = pixelOffset - pixelsToEndOfLastTile;
@@ -465,8 +503,13 @@ public class CompressedImageTiler implements ImageTiler {
         return tileDims[1];
     }
 
+    private int getTileDim(int dim) {
+        int i = dim - dims.length + 2;
+        return i < 0 ? 1 : tileDims[i];
+    }
+
     private int getTileDimensionLength(final int dimension) throws FitsException {
-        return tileDims[tileDims.length - dimension];
+        return getTileDim(dims.length - dimension);
     }
 
     private long getTileSize() {
