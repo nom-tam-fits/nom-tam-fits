@@ -266,7 +266,7 @@ public interface ImageTiler {
      * @see                  #getCompleteImage()
      */
     default void getTile(Object output, int[] start, int[] lengths) throws FitsException, IOException {
-        final int[] steps = new int[lengths.length];
+        final int[] steps = new int[start.length];
         Arrays.fill(steps, 1);
         getTile(output, start, lengths, steps);
     }
@@ -295,10 +295,12 @@ public interface ImageTiler {
      * @see                  #getCompleteImage()
      */
     default void getTile(Object output, int[] start, int[] lengths, int[] steps) throws FitsException, IOException {
+        if (output == null) {
+            throw new NullPointerException();
+        }
+
         if (output instanceof ArrayDataOutput) {
             writeTile((ArrayDataOutput) output, start, lengths, steps);
-        } else if (output == null) {
-            throw new NullPointerException();
         } else {
             throw new UnsupportedOperationException(
                     "Tiling into " + output.getClass().getSimpleName() + " is not supported");

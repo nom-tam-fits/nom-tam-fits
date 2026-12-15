@@ -23,7 +23,11 @@ Feature release with a security fix.
  
  - [#924] Added `Data.getProjectedReadSize()` to return the expected size of a FITS data segment, as stored in the FITS, including both the regular n-dimensional data, as well as any data residing on the heap. While not exact, especially given the Java vs. FITS type differences, the returned value may provide a ballpark estimate of the memory requirements for loading FITS data into RAM. (by @attipaci)
  
- - [?] Added `StandardImageTiler.getMultidimTile()` methods (fully and sparsely sampled variants), which return arrays of the same dimensionality as the image from which the tile is extracted from.
+ - [#931] Added `StandardImageTiler.getMultidimTile()` methods (fully and sparsely sampled variants), which return arrays of the same dimensionality as the image from which the tile is extracted from.
+ 
+ - [#931] Added new `CompressedImageHDU` constructor with default (row-wise) tiling.
+ 
+ - [#931] Added new, more intuitive, `ImageHDU.prepareCompressed()` method with more intuitive tiling specification to overcome the reverse tile size indexing and the standard on restricted tile dimensions of the `CompressedImageHDU` constructor. The latter constructor is now documented as deprecated. However, the code itself is not deprecated as it may be widely used in its current form.
  
 ### Changed
 

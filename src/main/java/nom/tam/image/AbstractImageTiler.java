@@ -132,14 +132,17 @@ public abstract class AbstractImageTiler implements ImageTiler {
         return array;
     }
 
+    @Override
     public final Class<?> getImageType() {
         return base;
     }
 
+    @Override
     public final int getNumberOfDimensions() {
         return dims == null ? 0 : dims.length;
     }
 
+    @Override
     public final int[] getImageDimensions() {
         return dims == null ? null : Arrays.copyOf(dims, dims.length);
     }

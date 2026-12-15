@@ -468,15 +468,25 @@ public abstract class TableHDU<T extends AbstractTableData> extends BasicHDU<T> 
     }
 
     /**
-     * Returns a specific element from this table
+     * Returns a specific element from this table. Note, that this method provides low-level access to the underlying
+     * {@link nom.tam.util.ColumnTable}. For higher level access in binary tables, with appropriate Java to FITS type
+     * conversions, and heap storage, we recommend use {@link BinaryTable#get(int, int)}, or
+     * {@link BinaryTable#getArrayElement(int, int)}, or {@link BinaryTable#getArrayElementAs(int, int, Class)} instead.
      * 
-     * @return               a specific element of the table using 0-based indices.
+     * @return               a specific element of the table using 0-based indices, in the raw format of the table. That
+     *                           is, scalar values will be wrapped into arrays of 1 of the corresponding FITS storage
+     *                           type, such as <code>boolean</code> is retuend as <code>byte[1]</code> containing 'T' or
+     *                           'F'. For data on the heap of a binary table, this method will return just the heap
+     *                           reference of the data.
      *
      * @param  row           the row index of the element
      * @param  col           the column index of the element
      *
      * @throws FitsException if the operation failed
      * 
+     * @see                  BinaryTable#get(int, int)
+     * @see                  BinaryTable#getArrayElement(int, int)
+     * @see                  BinaryTable#getArrayElementAs(int, int, Class)
      * @see                  #getElement(int, int)
      */
     public Object getElement(int row, int col) throws FitsException {
@@ -788,14 +798,20 @@ public abstract class TableHDU<T extends AbstractTableData> extends BasicHDU<T> 
     }
 
     /**
-     * Update a single element within the table.
+     * Update a single element within the table. Note, that this method provides low-level access to the underlying
+     * {@link nom.tam.util.ColumnTable}. For higher level access in binary tables, with appropriate Java to FITS type
+     * conversions, and heap storage, we recommend use use {@link BinaryTable#set(int, int, Object)} instead.
      *
      * @param  row           the row index
      * @param  col           the column index
-     * @param  element       the replacement element
+     * @param  element       the replacement table element, in the raw format of the table. That is, scalar values must
+     *                           be wrapped into arrays of 1 of the corresponding FITS storage type, such as
+     *                           <code>boolean</code> converted to <code>byte[1]</code> containing 'T' or 'F'. For data
+     *                           on the heap of a binary table, you would supply just the heap reference of the data.
      *
      * @throws FitsException if the operation failed
      * 
+     * @see                  BinaryTable#set(int, int, Object)
      * @see                  #getElement(int, int)
      */
     public void setElement(int row, int col, Object element) throws FitsException {
