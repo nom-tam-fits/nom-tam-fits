@@ -111,16 +111,58 @@ public class FitsDate implements Comparable<FitsDate> {
     }
 
     /**
-     * Get a Java Date object corresponding to this FITS date.
+     * Get a Java Date object corresponding to this FITS date. Note, that modern Java deprecated most of the
+     * functionality of the `Date` class. Instead, users should now prefer the {@link #toCalendar()} method to return a
+     * date/time breakdown of the FITS timestamp.
      *
-     * @return The Java Date object.
+     * @return The Java Date object, or <code>null</code> if the date has not be initialized.
+     * 
+     * @see    #toCalendar()
      */
     public Date toDate() {
+        GregorianCalendar cal = toCalendar();
+        if (cal == null) {
+            return null;
+        }
+
+        return cal.getTime();
+    }
+
+    /**
+     * Returns the UTC milliseconds since the UNIX epoch (1970 Jan 1), such as may be used for Java time-based methods.
+     * 
+     * @return                       [ms] UTC milliseconds since the start of the UNIX epoch (1970 Jan 1).
+     *
+     * @throws IllegalStateException if the date has not be initialized
+     * 
+     * @since                        1.24
+     * 
+     * @see                          #toCalendar()
+     */
+    public long toTimeInMillis() throws IllegalStateException {
+        GregorianCalendar cal = toCalendar();
+        if (cal == null) {
+            throw new IllegalStateException("date was not set or initialized");
+        }
+
+        return cal.getTimeInMillis();
+    }
+
+    /**
+     * Returns the Java calendar date/time that corresponds to this FITS date.
+     * 
+     * @return the Gregorian calendar date and time in UTC, or <code>null</code> if the date has not been initialized.
+     * 
+     * @since  1.24
+     * 
+     * @see    #toTimeInMillis()
+     */
+    public GregorianCalendar toCalendar() {
         if (month == -1) {
             return null;
         }
 
-        Calendar cal = new GregorianCalendar(UTC);
+        GregorianCalendar cal = new GregorianCalendar(UTC);
 
         if (year > 0) {
             cal.set(Calendar.ERA, GregorianCalendar.AD);
@@ -147,7 +189,7 @@ public class FitsDate implements Comparable<FitsDate> {
                 cal.set(Calendar.MILLISECOND, millisecond);
             }
         }
-        return cal.getTime();
+        return cal;
     }
 
     @Override
