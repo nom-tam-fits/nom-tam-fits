@@ -283,10 +283,10 @@ public class ImageHDU extends BasicHDU<ImageData> {
      * {@link CompressedImageHDU#compress()} to perform the compression. See the description of this class for more
      * details.
      * 
-     * @param  tileRows      number of rows in the tile (<i>y</i>-dimension of tile), or &lt;=0 for default tiling by
-     *                           rows.
-     * @param  tileCols      number of column in the tile (<i>x</i>-dimension of tile), or &lt;=0 for default tiling by
-     *                           rows.
+     * @param  tileHeight    number of rows in the tile (<i>y</i>-dimension or height of tile), or &lt;=0 for default
+     *                           tiling by rows.
+     * @param  tileWidth     number of columns in the tile (<i>x</i>-dimension or width of tile), or &lt;=0 for default
+     *                           tiling by rows.
      *
      * @return               the prepared compressed image hdu.
      *
@@ -298,8 +298,8 @@ public class ImageHDU extends BasicHDU<ImageData> {
      * @see                  CompressedImageHDU#setQuantAlgorithm(String)
      * @see                  CompressedImageHDU#compress()
      */
-    public CompressedImageHDU prepareCompressed(int tileRows, int tileCols) throws FitsException {
-        return CompressedImageHDU.fromImageHDU(this, new int[] {tileCols, tileRows});
+    public CompressedImageHDU prepareCompressed(int tileHeight, int tileWidth) throws FitsException {
+        return CompressedImageHDU.fromImageHDU(this, new int[] {tileHeight, tileWidth});
     }
 
 }

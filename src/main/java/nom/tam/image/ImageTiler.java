@@ -112,7 +112,7 @@ public interface ImageTiler {
      * @param  lengths                        the tile size in pixels. The array should contain a value for each image
      *                                            dimension. For the supported 2D tiles, the values beyond the first two
      *                                            entries should be set to 1.
-     * @param  steps                          the sampling frequency of the original image, in pixels. The array =hould
+     * @param  steps                          the sampling frequency of the original image, in pixels. The array should
      *                                            contain a value for each image dimension.
      * 
      * @return                                a Java array containing data for the requested tile. This will always be a
@@ -160,7 +160,7 @@ public interface ImageTiler {
      * Returns a sparsely sampled tile from the image of the specified size at the specified location, with the same
      * dimensionality as the image itself
      * 
-     * @param  start               the pixels indices where the tile starts in the full image. The array =hould contain
+     * @param  start               the pixels indices where the tile starts in the full image. The array should contain
      *                                 a value for each image dimension.
      * @param  lengths             the tile size in the original image, in pixels. The array should have values &gt;=1
      *                                 for each image dimension.
@@ -219,7 +219,7 @@ public interface ImageTiler {
      * Returns a tile from the image of the specified size at the specified location, with the same dimensionality as
      * the image itself.
      * 
-     * @param  start               the pixels indices where the tile starts in the full image. The array =hould contain
+     * @param  start               the pixels indices where the tile starts in the full image. The array should contain
      *                                 a value for each image dimension.
      * @param  lengths             the tile size in pixels. The array should contain a value for each image dimension.
      *                                 For the supported 2D tiles, the values beyond the first two entries should be set
@@ -252,7 +252,7 @@ public interface ImageTiler {
      *                           will be left unchanged. For an array, the length should be the product of lengths.
      *                           Optionally provide an {@link nom.tam.util.ArrayDataOutput} to stream out data and not
      *                           fill memory; useful for web applications.
-     * @param  start         the pixels indices where the tile starts in the full image. The array =hould contain a
+     * @param  start         the pixels indices where the tile starts in the full image. The array should contain a
      *                           value for each image dimension.
      * @param  lengths       the tile size in pixels. The array should contain a value for each image dimension. For the
      *                           supported 2D tiles, the values beyond the first two entries should be set to 1.
@@ -279,11 +279,11 @@ public interface ImageTiler {
      *                           will be left unchanged. For an array, the length should be the product of lengths.
      *                           Optionally provide an {@link nom.tam.util.ArrayDataOutput} to stream out data and not
      *                           fill memory; useful for web applications.
-     * @param  start         the pixels indices where the tile starts in the full image. The array =hould contain a
+     * @param  start         the pixels indices where the tile starts in the full image. The array should contain a
      *                           value for each image dimension.
      * @param  lengths       the tile size in pixels. The array should contain a value for each image dimension. For the
      *                           supported 2D tiles, the values beyond the first two entries should be set to 1.
-     * @param  steps         the sampling frequency of the original image, in pixels. The array =hould contain a value
+     * @param  steps         the sampling frequency of the original image, in pixels. The array should contain a value
      *                           for each image dimension.
      * 
      * @throws FitsException if the tile is not valid for the image, or the image properties are not accessible.
@@ -311,11 +311,11 @@ public interface ImageTiler {
      * Writes the selected image tile data to the specified FITS output file or stream.
      * 
      * @param  output        FITS output file or stream.
-     * @param  start         the pixels indices where the tile starts in the full image. The array =hould contain a
+     * @param  start         the pixels indices where the tile starts in the full image. The array should contain a
      *                           value for each image dimension.
      * @param  lengths       the tile size in pixels. The array should contain a value for each image dimension. For the
      *                           supported 2D tiles, the values beyond the first two entries should be set to 1.
-     * @param  steps         the sampling frequency of the original image, in pixels. The array =hould contain a value
+     * @param  steps         the sampling frequency of the original image, in pixels. The array should contain a value
      *                           for each image dimension.
      *
      * @throws FitsException if the tile is not valid for the image, or the header values could not be retrieved.

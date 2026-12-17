@@ -146,7 +146,8 @@ public class CompressorProvider implements ICompressorProvider {
             try {
                 newCompressor(option).decompress(in, out);
             } catch (Exception e) {
-                throw new IllegalStateException("could not decompress " + constructors[0].getName(), e);
+                throw new IllegalStateException("could not decompress " + constructors[0].getName() + ": " + e.getMessage(),
+                        e);
             }
         }
 

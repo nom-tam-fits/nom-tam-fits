@@ -17,6 +17,9 @@ import nom.tam.fits.HeaderCardException;
 import nom.tam.fits.ImageData;
 import nom.tam.fits.ImageHDU;
 import nom.tam.fits.compression.algorithm.api.ICompressOption;
+import nom.tam.fits.compression.algorithm.api.ICompressorControl;
+import nom.tam.fits.compression.provider.CompressorProvider;
+import nom.tam.fits.compression.provider.param.api.ICompressParameters;
 import nom.tam.fits.header.Compression;
 import nom.tam.fits.header.GenericKey;
 import nom.tam.fits.header.IFitsHeader;
@@ -27,6 +30,9 @@ import nom.tam.util.ByteBufferOutputStream;
 import nom.tam.util.Cursor;
 import nom.tam.util.FitsInputStream;
 import nom.tam.util.FitsOutputStream;
+import nom.tam.util.type.ElementType;
+
+import static nom.tam.fits.header.Compression.ZCMPTYPE_GZIP_1;
 
 /*
  * #%L
@@ -137,6 +143,8 @@ public class CompressedImageHDU extends BinaryTableHDU {
 
     static final Map<IFitsHeader, CompressedCard> UNCOMPRESSED_HEADER_MAPPING = new HashMap<>();
 
+    private final ICompressorControl gzipCompressor;
+
     /**
      * Creates a compressed image HDU for the specified image. The tile axes that are specified with &lt;=0 default to
      * tiling by rows. To actually perform the compression, you will next have to select the compression algorithm (and
@@ -198,6 +206,7 @@ public class CompressedImageHDU extends BinaryTableHDU {
             CompressedCard.restore(card, iterator);
         }
         CompressedImageHDU compressedImageHDU = new CompressedImageHDU(header, compressedData);
+
         compressedData.prepareUncompressedData(imageHDU.getData().getData(), header);
         return compressedImageHDU;
 
@@ -270,6 +279,7 @@ public class CompressedImageHDU extends BinaryTableHDU {
      */
     public CompressedImageHDU(Header hdr, CompressedImageData datum) {
         super(hdr, datum);
+        gzipCompressor = CompressorProvider.findCompressorControl(null, ZCMPTYPE_GZIP_1, getBufferType().primitiveClass());
     }
 
     /**
@@ -288,6 +298,108 @@ public class CompressedImageHDU extends BinaryTableHDU {
         ImageHDU imageHDU = new ImageHDU(header, data);
         data.setBuffer(getUncompressedData());
         return imageHDU;
+    }
+
+    /**
+     * Returns the pixel width of a compressed image tile, based on the avaialbe header description, defaulting to
+     * row-wise tiling if the tile size is not defined.
+     * 
+     * @return [pixels] The width (<i>x</i>-axis) of the 2D tile used for compression, or else the <i>x</i>-axis
+     *             (ZNAXIS1) of the image if the tile size is not explicitly defined in the header.
+     * 
+     * @since  1.24
+     * 
+     * @see    #getTileHeight()
+     */
+    public int getTileWidth() {
+        int n = getHeader().getIntValue(Compression.ZTILEn.n(1), 0);
+        if (n == 0) {
+            // Default to tiling by rows.
+            return getHeader().getIntValue(Compression.ZNAXISn.n(1), 0);
+        }
+        return n;
+    }
+
+    /**
+     * Returns the pixel height of a compressed image tile. based on the avaialbe header description, defaulting to
+     * row-wise tiling if the tile size is not defined.
+     * 
+     * @return [pixels] The height (<i>y</i>-axis) of the 2D tile used for compression, or else 1 if the tile size is
+     *             not explicitly defined in the header.
+     * 
+     * @since  1.24
+     * 
+     * @see    #getTileWidth()
+     */
+    public int getTileHeight() {
+        int n = getHeader().getIntValue(Compression.ZTILEn.n(2), 0);
+        if (n == 0) {
+            // Default to tiling by rows.
+            return 1;
+        }
+        return n;
+    }
+
+    private ElementType<Buffer> getBufferType() {
+        return ElementType.forBitpix(getHeader().getIntValue(Compression.ZBITPIX));
+    }
+
+    /**
+     * Returns the compressor instance that can be used for comnpressing / decompressing individial tile data that is
+     * stored under the <code>COMPRESSED_DATA</code> column in the table, based on the current header description of the
+     * compression parameters. Note, that to use the compressor you will need to set options for it from the header, and
+     * also per-tile options from the table.
+     * 
+     * @return a new compressor instance that may be used for compressing / decompressing tiles using the designated
+     *             algorithm and various options (defined later).
+     * 
+     * @since  1.24
+     * 
+     * @see    #getHeaderCompressOptions()
+     */
+    public ICompressorControl getCompressorControl() {
+        Header header = getHeader();
+
+        return CompressorProvider.findCompressorControl(header.getStringValue(Compression.ZQUANTIZ),
+                header.getStringValue(Compression.ZCMPTYPE), getBufferType().primitiveClass());
+    }
+
+    /**
+     * Returns the compression and quantization options for all tiles, as described by the current header. Note, that
+     * tiles may additionally override the default quantization options with their own parameters also.
+     * 
+     * @return the compression and quantization options defined by the header of this HDU.
+     * 
+     * @since  1.24
+     * 
+     * @see    #getCompressorControl()
+     */
+    public ICompressOption getHeaderCompressOptions() {
+        ICompressOption option = getCompressorControl().option();
+        option.setTileHeight(getTileHeight()).setTileWidth(getTileWidth());
+
+        final ICompressParameters parameters = option.getCompressionParameters();
+        if (parameters != null) {
+            parameters.getValuesFromHeader(getHeader());
+        }
+
+        return option;
+    }
+
+    /**
+     * Returns the fallback GZIP compressor instance to use for tiles that cannot (could not) be compressed with the
+     * designated compression algorithm, and whose data is available in the <code>GZIP_COMPRESSED_DATA</code> column in
+     * the table.
+     * 
+     * @return the GZIP compressor instance to use for compressing / decompressing tiles which cannot (could not) be
+     *             compressed with the standard algorithm.
+     * 
+     * @since  1.24
+     * 
+     * @see    #getCompressorControl()
+     */
+    public ICompressorControl getGZipCompressorControl() {
+        return gzipCompressor;
     }
 
     /**
@@ -573,4 +685,5 @@ public class CompressedImageHDU extends BinaryTableHDU {
         }
         return this;
     }
+
 }
