@@ -88,7 +88,7 @@ public class CompressedImageData extends BinaryTable {
      * 
      * @return the class handling the (de)compression of the image tiles.
      */
-    private TiledImageCompressionOperation tiledImageOperation() {
+    TiledImageCompressionOperation tiledImageOperation() {
         if (tiledImageOperation == null) {
             tiledImageOperation = new TiledImageCompressionOperation(this);
         }
