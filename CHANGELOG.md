@@ -12,14 +12,31 @@ Feature release with a security fix.
 ### Fixed
 
  - [#928] Fixed in-place `Data` rewrites could exceed the original storage space, thus possibly corrupting the HDU after. (by @tratimtrongvag)
+ 
+ - [#931] Fixed `StandardImageTiler.getTile()` having returned larger than expected arrays when steps were not all 1. (by @attipaci)
+
+ - [#931] Fixed calculating the table row index for a given pixel position in `CompressedImageTiler()`, when the tiling was applied for a non-2D image. The prior implementation worked for 2D images only. (by @attipaci)
+   
+ - [#931] `CompressedImageTiler` did not handle fallback to GZIP compression when another compression algorithm was used. Prior to the fix, it tried to decompress the dats in the GZIP'd column, with the main compression algorithm also. (by @attipaci)
 
 ### Added
 
  - [#924] Added `setReadBounds(long)` / `getReadBounds()` methods to `FitsFactory`, and `FitsSettings`. The purpose of these methods is to allow the user to limit the size of allocations or inbound data transfers (e.g. into a fixed-sized buffer) when reading data from an input file or stream (either direcly or through an image tiler). This may be especially important for services that open FITS from user supplied streams as part of an online service. A tiny header alone may prescribe a huge image segment, data for which may or may not to follow in the stream. Unchecked, faked or corrupted headers could induce huge allocations, which would crash and bring down the service. Even in offline use, resource limits generally make it desirable to fail gracefully for overly large data segments instead than crashing with an `OutOfMemoryError` or some uncaught overflow exception. (by @attipaci, thanks to @NathanCss)
  
- - [#924] Added runtime `ReadBoundsException`, a subclass of `FitsException`, to indicate when the reading of a data segment would exceed the read size limit configured.
+ - [#924] Added runtime `ReadBoundsException`, a subclass of `FitsException`, to indicate when the reading of a data segment would exceed the read size limit configured. (by @attipaci)
  
  - [#924] Added `Data.getProjectedReadSize()` to return the expected size of a FITS data segment, as stored in the FITS, including both the regular n-dimensional data, as well as any data residing on the heap. While not exact, especially given the Java vs. FITS type differences, the returned value may provide a ballpark estimate of the memory requirements for loading FITS data into RAM. (by @attipaci)
+ 
+ - [#931] Added `StandardImageTiler.getMultidimTile()` methods (fully and sparsely sampled variants), which return arrays of the same dimensionality as the image from which the tile is extracted from. (by @attipaci)
+ 
+ - [#931] Added new `CompressedImageHDU` constructor with default (row-wise) tiling. (by @attipaci)
+ 
+ - [#931] Added new, more intuitive, `ImageHDU.prepareCompressed()` method with more intuitive tiling specification to overcome the reverse tile size indexing and of the `CompressedImageHDU` constructor. The latter constructor is now documented as deprecated. However, the constructor itself is not deprecated from the compiler's perspective, as it may be widely used in its existing form. (by @attipaci)
+ 
+ - [#931] Added `CompressedImageHDU.getTileWidth()` / `.getTileHeight()`, `.getCompressorControl()` / `getHeaderCompressOptions()`, and
+   `.getGZipCompressorControl()` methods to facilitate custom tile compression / decompression use. (by @attipaci)
+   
+ - [#931] Added `CompressedImageTiler.getTileWidth()` / `.getTileHeight()`, `.getBufferType()`, `.getTileRowIndex()`, `getTileRemainder()`, `getDecompressedTileData()` methods, to improve support for customized tile access. (by @attipaci)
  
 ### Changed
 
@@ -27,8 +44,12 @@ Feature release with a security fix.
  
  - [#924] `Data.read()`, `Data.ensureData()`, `StandardImageTile.getTile()` / `.getCompleteImage()`, and `CompressedImageTiler.getCompleteImage()`, now throw a `ReadBoundsException` if the requested image or tile size exceeds the image read size limit set by the user (via `FitsFactory.setImageReadSizeLimit(long)`), thus preventing the allocation image data larger than the previously specified limit. (by @attipaci, thanks to @NathanCss)
  
- - [#924] Simplified `FitsFactory` settings handling.
-
+ - [#924] Simplified `FitsFactory` settings handling. 
+ 
+ - [#931] `ImageTiler.getTile()` methods now declared to indicate the various runtime exceptions (`ArrayIndexOutOfBoundsException`, `ReadBoundsException`, or another `FitsException`) that it may throw besides just `IOException` from before. Overhauled `SimpleImageTiler` and `CompressedImageTiler` to throw the appropriate runtime exceptions accordingly.
+ 
+ - [#931] Completely overhauled `CompressedImageTiler`, simplifying it, speeding it up, and scoping its methods (making some methods `private`, while exposing others as `public`).
+ 
 
 ## [1.23.1] - 2026-11-01
 

@@ -130,7 +130,7 @@ public abstract class AbstractTiledImageOperation<OPERATION extends ITileOperati
     public void setTileAxes(int[] value) throws FitsException {
         for (int i = value.length - 2; --i >= 0;) {
             if (value[i] != 1) {
-                throw new FitsException("Tile sizes in higher dimensions (>2) must be 1 as per the FITSIO convention (" + i
+                throw new FitsException("Tile sizes in higher dimensions (>2) must be 1 as per the FITS standard (" + i
                         + ":" + value[i] + ")");
             }
         }

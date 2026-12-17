@@ -505,9 +505,11 @@ public class TiledImageCompressionOperation extends AbstractTiledImageOperation<
                 uncompressedColumn = setInColumn(uncompressedColumn, compression == UNCOMPRESSED, tileOperation,
                         byte[].class, compressedData);
             }
+
             setNullEntries(compressedColumn, new byte[0]);
             setNullEntries(gzipColumn, new byte[0]);
             setNullEntries(uncompressedColumn, new byte[0]);
+
             addColumnToTable(hdu, compressedColumn, COMPRESSED_DATA_COLUMN);
             addColumnToTable(hdu, gzipColumn, GZIP_COMPRESSED_DATA_COLUMN);
             addColumnToTable(hdu, uncompressedColumn, UNCOMPRESSED_DATA_COLUMN);
