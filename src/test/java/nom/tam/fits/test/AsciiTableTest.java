@@ -1348,4 +1348,102 @@ public class AsciiTableTest {
                 () -> hdu.setColumnName(2, "my column", "invalid column name"));
     }
 
+    /** Creates a 4-row, 2-column table with a single null element, in row 1 of the second column. */
+    private AsciiTableHDU createTableWithNull() throws Exception {
+        Object[] cols = new Object[] {new int[] {1, 2, 3, 4}, new double[] {10.5, 20.5, 30.5, 40.5}};
+        AsciiTableHDU hdu = AsciiTable.fromColumnMajor(cols).toHDU();
+        hdu.setNull(1, 1, true);
+        return hdu;
+    }
+
+    /** Checks that only the specified element is null, both in memory and after writing and reading back the table. */
+    private void checkOnlyNull(AsciiTableHDU hdu, int row, int col, String fileName) throws Exception {
+        checkOnlyNull(hdu, row, col);
+        try (Fits f = new Fits()) {
+            f.addHDU(hdu);
+            writeFile(f, fileName);
+        }
+        try (Fits f = new Fits(fileName)) {
+            AsciiTableHDU readBack = (AsciiTableHDU) f.getHDU(1);
+            readBack.getData().getData(); // The null markers are set when the data is loaded
+            checkOnlyNull(readBack, row, col);
+            Assertions.assertArrayEquals((int[]) hdu.getColumn(0), (int[]) readBack.getColumn(0));
+            double[] expected = (double[]) hdu.getColumn(1);
+            double[] actual = (double[]) readBack.getColumn(1);
+            for (int i = 0; i < expected.length; i++) {
+                if (i != row) {
+                    Assertions.assertEquals(expected[i], actual[i], 1e-12, "row " + i);
+                }
+            }
+        }
+    }
+
+    private void checkOnlyNull(AsciiTableHDU hdu, int row, int col) {
+        for (int i = 0; i < hdu.getNRows(); i++) {
+            for (int j = 0; j < hdu.getNCols(); j++) {
+                Assertions.assertEquals(i == row && j == col, hdu.isNull(i, j), "row " + i + ", col " + j);
+            }
+        }
+    }
+
+    @Test
+    public void testAddColumnKeepsNulls() throws Exception {
+        AsciiTableHDU hdu = createTableWithNull();
+        hdu.addColumn(new int[] {5, 6, 7, 8});
+        checkOnlyNull(hdu, 1, 1, "target/at_null_addcol.fits");
+    }
+
+    @Test
+    public void testAddRowKeepsNulls() throws Exception {
+        AsciiTableHDU hdu = createTableWithNull();
+        hdu.addRow(new Object[] {new int[] {5}, new double[] {50.5}});
+        checkOnlyNull(hdu, 1, 1, "target/at_null_addrow.fits");
+    }
+
+    @Test
+    @SuppressWarnings("deprecation")
+    public void testDeleteRowsKeepsNulls() throws Exception {
+        // Rows after the null
+        AsciiTableHDU hdu = createTableWithNull();
+        hdu.deleteRows(2, 1);
+        checkOnlyNull(hdu, 1, 1, "target/at_null_delrow.fits");
+
+        // The row with the null itself
+        hdu = createTableWithNull();
+        hdu.deleteRows(1, 1);
+        checkOnlyNull(hdu, -1, -1, "target/at_null_delrow.fits");
+
+        // Rows before the null
+        hdu = createTableWithNull();
+        hdu.setNull(1, 1, false);
+        hdu.setNull(3, 1, true);
+        hdu.deleteRows(1, 2);
+        checkOnlyNull(hdu, 1, 1, "target/at_null_delrow.fits");
+    }
+
+    @Test
+    public void testAddColumnRowLength() throws Exception {
+        int[] first = new int[50];
+        double[] second = new double[50];
+        for (int i = 0; i < first.length; i++) {
+            first[i] = i + 1;
+            second[i] = i + 0.5;
+        }
+
+        AsciiTableHDU hdu = AsciiTable.fromColumnMajor(new Object[] {first}).toHDU();
+        hdu.addColumn(second);
+        Assertions.assertEquals(hdu.getData().getRowLen(), hdu.getHeader().getIntValue(Standard.NAXIS1));
+
+        try (Fits f = new Fits()) {
+            f.addHDU(hdu);
+            writeFile(f, "target/at_addcol.fits");
+        }
+
+        try (Fits f = new Fits("target/at_addcol.fits")) {
+            AsciiTableHDU readBack = (AsciiTableHDU) f.getHDU(1);
+            Assertions.assertArrayEquals(first, (int[]) readBack.getColumn(0));
+            Assertions.assertArrayEquals(second, (double[]) readBack.getColumn(1), 1e-12);
+        }
+    }
+
 }

@@ -473,15 +473,9 @@ public class AsciiTable extends AbstractTableData {
         rowLen += width + 1;
         if (isNull != null) {
             boolean[] newIsNull = new boolean[nRows * (nFields + 1)];
-            // Fix the null pointers.
-            int add = 0;
-            for (int i = 0; i < isNull.length; i++) {
-                if (i % nFields == 0) {
-                    add++;
-                }
-                if (isNull[i]) {
-                    newIsNull[i + add] = true;
-                }
+            // Keep the null markers with their original elements, now that each row has one more field.
+            for (int i = 0; i < nRows; i++) {
+                System.arraycopy(isNull, i * nFields, newIsNull, i * (nFields + 1), nFields);
             }
             isNull = newIsNull;
         }
@@ -514,6 +508,10 @@ public class AsciiTable extends AbstractTableData {
                     data[i] = o;
                 }
                 nRows++;
+                if (isNull != null) {
+                    // The elements of the new row are not null.
+                    isNull = Arrays.copyOf(isNull, nRows * nFields);
+                }
             }
             // Invalidate the buffer
             buffer = null;
@@ -612,6 +610,16 @@ public class AsciiTable extends AbstractTableData {
             }
 
         }
+
+        if (isNull != null) {
+            // Keep the null markers with the rows that remain.
+            boolean[] newIsNull = new boolean[(nRows - len) * nFields];
+            System.arraycopy(isNull, 0, newIsNull, 0, start * nFields);
+            System.arraycopy(isNull, (start + len) * nFields, newIsNull, start * nFields,
+                    (nRows - len - start) * nFields);
+            isNull = newIsNull;
+        }
+
         nRows -= len;
     }
 
