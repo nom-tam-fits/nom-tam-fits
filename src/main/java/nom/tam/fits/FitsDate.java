@@ -265,25 +265,87 @@ public class FitsDate implements Comparable<FitsDate> {
      * 
      * @return the current date in FITS date format
      * 
-     * @see    #getFitsDateString(GregorianCalendar)
+     * @see    #getFitsDateString(Calendar)
      * @see    #getFitsDateString(Date)
+     * @see    #getFitsDateString(long)
      */
-    public static String getFitsDateString() {
-        return getFitsDateString(new Date(), true);
+    public static final String getFitsDateString() {
+        return getFitsDateString(System.currentTimeMillis());
     }
 
     /**
-     * Returns the FITS date string for a specific date and time
+     * Returns the FITS date string, with or without the time component, for a specific date and time.
+     * <p>
+     * Years are formatted per FITS Section 9.1.1 ("[{+,-}C]CCYY"): <code>0</code>-<code>9999</code> as an unsigned
+     * 4-digit value, <code>10000</code>-<code>99999</code> as <code>+</code> followed by 5 digits, and
+     * <code>-1</code>-<code>-99999</code> as <code>-</code> followed by 5 digits.
+     * </p>
      * 
-     * @param  epoch The epoch to be converted to FITS format.
+     * @param  millis        [ms] Milliseconds since the UNIX epoch (1970 Jan 1).
      * 
-     * @return       a created FITS format date string Java Date object.
+     * @return               a created FITS format date string. Note that the date is not rounded.
+     * 
+     * @throws FitsException if the year of <code>epoch</code> is outside of the range <code>-99999</code> to
+     *                           <code>99999</code> that a FITS date can represent.
      *
-     * @see          #getFitsDateString(Date, boolean)
-     * @see          #getFitsDateString(GregorianCalendar)
+     * @since                1.24
+     *
+     * @see                  #getFitsDateString(long, boolean)
+     * @see                  #getFitsDateString(Calendar)
+     * @see                  #getFitsDateString()
      */
-    public static String getFitsDateString(Date epoch) {
-        return getFitsDateString(epoch, true);
+    public static final String getFitsDateString(long millis) {
+        return getFitsDateString(millis, true);
+    }
+
+    /**
+     * Returns the FITS date string, with or without the time component, for a specific date and time.
+     * <p>
+     * Years are formatted per FITS Section 9.1.1 ("[{+,-}C]CCYY"): <code>0</code>-<code>9999</code> as an unsigned
+     * 4-digit value, <code>10000</code>-<code>99999</code> as <code>+</code> followed by 5 digits, and
+     * <code>-1</code>-<code>-99999</code> as <code>-</code> followed by 5 digits.
+     * </p>
+     * 
+     * @param  millis        [ms] Milliseconds since the UNIX epoch (1970 Jan 1).
+     * @param  timeOfDay     Whether the time of day information should be included
+     * 
+     * @return               a created FITS format date string. Note that the date is not rounded.
+     * 
+     * @throws FitsException if the year of <code>epoch</code> is outside of the range <code>-99999</code> to
+     *                           <code>99999</code> that a FITS date can represent.
+     *
+     * @since                1.24
+     *
+     * @see                  #getFitsDateString(long)
+     * @see                  #getFitsDateString(Calendar, boolean)
+     * @see                  #getFitsDateString()
+     */
+    public static String getFitsDateString(long millis, boolean timeOfDay) {
+        GregorianCalendar utc = new GregorianCalendar();
+        utc.setTimeInMillis(millis);
+        utc.setTimeZone(UTC);
+
+        int fitsYear = toFitsYear(utc.get(Calendar.ERA), utc.get(Calendar.YEAR));
+
+        StringBuilder fitsDate = new StringBuilder(FITS_DATE_STRING_SIZE);
+        appendYear(fitsDate, fitsYear);
+        fitsDate.append('-');
+        appendTwoDigitValue(fitsDate, utc.get(Calendar.MONTH) + 1);
+        fitsDate.append('-');
+        appendTwoDigitValue(fitsDate, utc.get(Calendar.DAY_OF_MONTH));
+
+        if (timeOfDay) {
+            fitsDate.append('T');
+            appendTwoDigitValue(fitsDate, utc.get(Calendar.HOUR_OF_DAY));
+            fitsDate.append(':');
+            appendTwoDigitValue(fitsDate, utc.get(Calendar.MINUTE));
+            fitsDate.append(':');
+            appendTwoDigitValue(fitsDate, utc.get(Calendar.SECOND));
+            fitsDate.append('.');
+            appendThreeDigitValue(fitsDate, utc.get(Calendar.MILLISECOND));
+        }
+
+        return fitsDate.toString();
     }
 
     /**
@@ -295,10 +357,11 @@ public class FitsDate implements Comparable<FitsDate> {
      * 
      * @since      1.24
      * 
-     * @see        #getFitsDateString(Date, boolean)
+     * @see        #getFitsDateString(Calendar, boolean)
+     * @see        #getFitsDateString(long)
      * @see        #getFitsDateString()
      */
-    public static String getFitsDateString(GregorianCalendar cal) {
+    public static final String getFitsDateString(Calendar cal) {
         return getFitsDateString(cal, true);
     }
 
@@ -310,7 +373,7 @@ public class FitsDate implements Comparable<FitsDate> {
      * <code>-1</code>-<code>-99999</code> as <code>-</code> followed by 5 digits.
      * </p>
      * 
-     * @param  cal           The Gregorian calendar date/time to be converted to FITS format.
+     * @param  cal           The calendar date/time to be converted to FITS format.
      * @param  timeOfDay     Whether the time of day information should be included
      * 
      * @return               a created FITS format date string. Note that the date is not rounded.
@@ -320,31 +383,26 @@ public class FitsDate implements Comparable<FitsDate> {
      *
      * @since                1.24
      *
-     * @see                  #getFitsDateString(GregorianCalendar)
+     * @see                  #getFitsDateString(Calendar)
+     * @see                  #getFitsDateString(long, boolean)
      * @see                  #getFitsDateString()
      */
-    public static String getFitsDateString(GregorianCalendar cal, boolean timeOfDay) {
-        int fitsYear = toFitsYear(cal.get(Calendar.ERA), cal.get(Calendar.YEAR));
+    public static String getFitsDateString(Calendar cal, boolean timeOfDay) {
+        return getFitsDateString(cal.getTimeInMillis(), timeOfDay);
+    }
 
-        StringBuilder fitsDate = new StringBuilder(FITS_DATE_STRING_SIZE);
-        appendYear(fitsDate, fitsYear);
-        fitsDate.append('-');
-        appendTwoDigitValue(fitsDate, cal.get(Calendar.MONTH) + 1);
-        fitsDate.append('-');
-        appendTwoDigitValue(fitsDate, cal.get(Calendar.DAY_OF_MONTH));
-
-        if (timeOfDay) {
-            fitsDate.append('T');
-            appendTwoDigitValue(fitsDate, cal.get(Calendar.HOUR_OF_DAY));
-            fitsDate.append(':');
-            appendTwoDigitValue(fitsDate, cal.get(Calendar.MINUTE));
-            fitsDate.append(':');
-            appendTwoDigitValue(fitsDate, cal.get(Calendar.SECOND));
-            fitsDate.append('.');
-            appendThreeDigitValue(fitsDate, cal.get(Calendar.MILLISECOND));
-        }
-
-        return fitsDate.toString();
+    /**
+     * Returns the FITS date string for a specific date and time
+     * 
+     * @param  epoch The epoch to be converted to FITS format.
+     * 
+     * @return       a created FITS format date string Java Date object.
+     *
+     * @see          #getFitsDateString(Calendar)
+     * @see          #getFitsDateString(long)
+     */
+    public static final String getFitsDateString(Date epoch) {
+        return getFitsDateString(epoch, true);
     }
 
     /**
@@ -363,13 +421,12 @@ public class FitsDate implements Comparable<FitsDate> {
      * @throws FitsException if the year of <code>epoch</code> is outside of the range <code>-99999</code> to
      *                           <code>99999</code> that a FITS date can represent.
      *
-     * @see                  #getFitsDateString(GregorianCalendar, boolean)
      * @see                  #getFitsDateString(Date)
+     * @see                  #getFitsDateString(Calendar, boolean)
+     * @see                  #getFitsDateString(long, boolean)
      */
     public static String getFitsDateString(Date epoch, boolean timeOfDay) {
-        GregorianCalendar cal = new GregorianCalendar(UTC);
-        cal.setTime(epoch);
-        return getFitsDateString(cal, timeOfDay);
+        return getFitsDateString(epoch.getTime(), timeOfDay);
     }
 
     /**

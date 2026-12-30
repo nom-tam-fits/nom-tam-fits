@@ -214,4 +214,21 @@ public class FitsDateTest {
         Assertions.assertEquals("2026-09-07T12:11:50.000", date.toString());
     }
 
+    @Test
+    public void testCalendarInOtherTimeZone() throws Exception {
+        // 2026-12-31T20:30:15.250 in New York is 2027-01-01T01:30:15.250 UTC
+        GregorianCalendar cal = new GregorianCalendar(TimeZone.getTimeZone("America/New_York"));
+        cal.set(2026, Calendar.DECEMBER, 31, 20, 30, 15);
+        cal.set(Calendar.MILLISECOND, 250);
+
+        Assertions.assertEquals("2027-01-01T01:30:15.250", FitsDate.getFitsDateString(cal));
+        Assertions.assertEquals("2027-01-01", FitsDate.getFitsDateString(cal, false));
+        Assertions.assertEquals(FitsDate.getFitsDateString(cal.getTime()), FitsDate.getFitsDateString(cal));
+        Assertions.assertEquals(cal.getTimeInMillis(), new FitsDate(FitsDate.getFitsDateString(cal)).toTimeInMillis());
+
+        // The argument is not changed
+        Assertions.assertEquals("America/New_York", cal.getTimeZone().getID());
+        Assertions.assertEquals(20, cal.get(Calendar.HOUR_OF_DAY));
+    }
+
 }
