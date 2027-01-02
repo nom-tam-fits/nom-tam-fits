@@ -198,9 +198,9 @@ public class AsciiTableHDU extends TableHDU<AsciiTable> {
 
         Cursor<String, HeaderCard> iter = myHeader.positionAfterIndex(TBCOLn, myData.getNCols());
 
-        int rowlen = myData.addColInfo(getNCols() - 1, iter);
-        int oldRowlen = myHeader.getIntValue(NAXIS1);
-        myHeader.setNaxis(1, rowlen + oldRowlen);
+        myData.addColInfo(getNCols() - 1, iter);
+        // The row length includes the separator before each field, not just the field widths.
+        myHeader.setNaxis(1, myData.getRowLen());
 
         super.addColumn(newCol);
         Standard.context(null);
