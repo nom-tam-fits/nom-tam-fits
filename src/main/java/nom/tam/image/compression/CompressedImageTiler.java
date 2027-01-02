@@ -1,12 +1,12 @@
 package nom.tam.image.compression;
 
 import java.io.IOException;
+import java.lang.reflect.Array;
 import java.nio.Buffer;
 import java.nio.ByteBuffer;
-import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.List;
-import java.util.logging.Logger;
+
+import nom.tam.fits.BinaryTable;
 
 /*
  * #%L
@@ -45,15 +45,14 @@ import nom.tam.fits.ReadBoundsException;
 import nom.tam.fits.compression.algorithm.api.ICompressOption;
 import nom.tam.fits.compression.algorithm.api.ICompressorControl;
 import nom.tam.fits.compression.algorithm.quant.QuantizeOption;
-import nom.tam.fits.compression.provider.CompressorProvider;
-import nom.tam.fits.compression.provider.param.api.ICompressParameters;
 import nom.tam.fits.header.Compression;
-import nom.tam.fits.header.Standard;
 import nom.tam.image.ImageTiler;
 import nom.tam.image.StandardImageTiler;
 import nom.tam.image.compression.hdu.CompressedImageHDU;
 import nom.tam.util.ArrayDataOutput;
 import nom.tam.util.ArrayFuncs;
+import nom.tam.util.ByteBufferInputStream;
+import nom.tam.util.FitsInputStream;
 import nom.tam.util.type.ElementType;
 
 /**
@@ -63,9 +62,414 @@ import nom.tam.util.type.ElementType;
  * @see nom.tam.image.compression.hdu.CompressedImageHDU
  */
 public class CompressedImageTiler implements ImageTiler {
-    private static final Logger LOGGER = Logger.getLogger(CompressedImageTiler.class.getName());
+    private final CompressedImageHDU compressedImageHDU;
 
-    static final int DEFAULT_BLOCK_SIZE = 32;
+    private Class<?> imageType;
+    private ElementType<Buffer> bufferType;
+    private int[] imageDims;
+    private int[] tileDims;
+    private ICompressorControl compressor;
+    private ICompressorControl gzipCompressor;
+    private ICompressOption headerCompressOption;
+
+    /**
+     * Only public constructor. This will pull commonly accessed elements (header, data) from the HDU.
+     *
+     * @param compressedImageHDU The compressed Image HDU.
+     */
+    public CompressedImageTiler(final CompressedImageHDU compressedImageHDU) {
+        this.compressedImageHDU = compressedImageHDU;
+        init();
+    }
+
+    private void init() {
+        final Header header = compressedImageHDU.getHeader();
+
+        bufferType = ElementType.forBitpix(header.getIntValue(Compression.ZBITPIX));
+        imageType = bufferType.primitiveClass();
+
+        final int n = header.getIntValue(Compression.ZNAXIS);
+
+        imageDims = new int[n];
+        for (int i = 1; i <= n; i++) {
+            imageDims[n - i] = header.getIntValue(Compression.ZNAXISn.n(i));
+        }
+
+        tileDims = new int[] {compressedImageHDU.getTileHeight(), compressedImageHDU.getTileWidth()};
+
+        compressor = compressedImageHDU.getCompressorControl();
+        gzipCompressor = compressedImageHDU.getGZipCompressorControl();
+        headerCompressOption = compressedImageHDU.getHeaderCompressOptions();
+    }
+
+    @Override
+    public long checkTileParms(int[] start, int[] lengths, int[] steps) throws FitsException {
+        checkDims(start);
+        checkDims(lengths);
+        checkDims(steps);
+
+        long arraySize = 1L;
+
+        int[] imageSize = getImageDimensions();
+
+        // Unlike standard tiles, we allow the tile size to exceed the image bounds for compatibility reasons.
+        for (int i = 0; i < imageDims.length; i++) {
+            if (start[i] < 0 || lengths[i] < 0) {
+                throw new FitsException("start[" + i + "] = " + start[i] + ", length[" + i + "] = " + lengths[i]);
+            }
+
+            if (steps[i] < 1) {
+                throw new FitsException("Step value cannot be less than 1 (step[" + i + "] = " + steps[i] + ")");
+            }
+
+            long len = Math.min(lengths[i], imageSize[i] - start[i]);
+            arraySize *= (len + steps[i] - 1) / steps[i];
+        }
+
+        return arraySize;
+    }
+
+    @Override
+    public void writeTile(final ArrayDataOutput output, final int[] corners, final int[] lengths, final int[] steps)
+            throws FitsException, IOException {
+        checkTileParms(corners, lengths, steps);
+
+        final int n = imageDims.length;
+        final int[] posits = new int[n];
+
+        // This is the step value for this segment (current row)
+        final int segmentStepValue = steps[n - 1];
+        final int segment = lengths[n - 1];
+
+        System.arraycopy(corners, 0, posits, 0, n);
+
+        do {
+            // This implies there is some overlap in the last index (in conjunction with other tests)
+            final int mx = imageDims.length - 1;
+
+            if (isValidSegment(posits[mx], lengths[mx], imageDims[mx])) {
+                int stepOffset = 0;
+                int pixelsRead = 0;
+                final int[] tileRowPositions = new int[n];
+                System.arraycopy(posits, 0, tileRowPositions, 0, n);
+                while (pixelsRead < segment) {
+                    final int[] tileOffsets = getTileRemainder(tileRowPositions);
+
+                    // Multidimensional array
+                    final Object tileData = getDecompressedTileData(tileRowPositions);
+                    final StandardImageTiler standardImageTiler = new StandardImageTiler(null, -1, tileDims, imageType) {
+                        @Override
+                        protected Object getMemoryImage() {
+                            return tileData;
+                        }
+                    };
+                    final int remaining = segment - pixelsRead;
+
+                    // Apply any remaining steps that didn't get read from the last tile.
+                    tileOffsets[mx] += stepOffset;
+                    final int segmentLength = Math.min(segment, tileDims[mx] - tileOffsets[mx]);
+                    final int tileReadLength = Math.max(1, Math.min(remaining, segmentLength));
+
+                    final int[] tileReadLengths = new int[tileDims.length];
+                    Arrays.fill(tileReadLengths, 1);
+                    tileReadLengths[tileReadLengths.length - 1] = tileReadLength;
+
+                    final int[] tileSteps = new int[tileDims.length];
+                    Arrays.fill(tileSteps, 1);
+                    tileSteps[tileSteps.length - 1] = segmentStepValue;
+
+                    // Slice out a 1-dimensional array as we're reading Pixels row by row.
+                    standardImageTiler.getTile(output, tileOffsets, tileReadLengths, tileSteps);
+                    final int unreadSteps = tileReadLength % segmentStepValue;
+
+                    stepOffset = (unreadSteps > 0) ? segmentStepValue - unreadSteps : 0;
+                    pixelsRead += tileReadLength;
+                    tileRowPositions[mx] = tileRowPositions[mx] + tileReadLength;
+                }
+            }
+        } while (incrementPosition(corners, posits, lengths, steps));
+
+        output.flush();
+    }
+
+    /**
+     * Obtain the multidimensional decompressed array of values for the tile, which contains the given position.
+     *
+     * @param  positions                      The location to obtain the tile.
+     *
+     * @return                                N-dimensional array of byte values.
+     *
+     * @throws ArrayIndexOutOfBoundsException if the table does not contain data for the given row index.
+     * @throws FitsException                  For any header read errors.
+     * @throws IOException                    if the tile data could not be accessed from the input.
+     */
+    private Object getDecompressedTileData(final int[] positions)
+            throws ArrayIndexOutOfBoundsException, FitsException, IOException {
+        return getDecompressedTileData(getTileRowIndex(positions));
+    }
+
+    /**
+     * Returns the 2D data for a single compressed tile in the image.
+     * 
+     * @param  rowIndex                       the table row index (0-based), which ocntains the compressed data for the
+     *                                            given image tile.
+     * 
+     * @return                                the 2D image tile, reconstructed from the compressed data stored in the
+     *                                            specified table row.
+     * 
+     * @throws ArrayIndexOutOfBoundsException if the table does not contain data for the given row index.
+     * @throws FitsException                  if there is no data for the tile, or if there was an error recovering the
+     *                                            2D tile.
+     * @throws IOException                    if the tile data could not be accessed from the input.
+     * 
+     * @since                                 1.24
+     * 
+     * @see                                   #getMultidimTile(int[], int[])
+     * @see                                   #getTileRowIndex(int[])
+     * @see                                   #getTileRemainder(int[])
+     */
+    public Object getDecompressedTileData(int rowIndex) throws ArrayIndexOutOfBoundsException, FitsException, IOException {
+        if (rowIndex < 0 || rowIndex >= compressedImageHDU.getNRows()) {
+            return new FitsException("requested position is outside of the compressed image bounds");
+        }
+
+        BinaryTable tab = compressedImageHDU.getData();
+        final Object[] row = tab.getRow(rowIndex);
+
+        final int compressedCol = tab.indexOf(Compression.COMPRESSED_DATA_COLUMN);
+        if (compressedCol >= 0) {
+            final byte[] data = (byte[]) row[compressedCol];
+            if (data.length > 0) {
+                return ArrayFuncs.curl(decompressRow(row, compressedCol, compressor), tileDims);
+            }
+        }
+
+        final int gzipCol = tab.indexOf(Compression.GZIP_COMPRESSED_DATA_COLUMN);
+        if (gzipCol >= 0) {
+            return ArrayFuncs.curl(decompressRow(row, gzipCol, gzipCompressor), tileDims);
+        }
+
+        final int uncompressedCol = tab.indexOf(Compression.UNCOMPRESSED_DATA_COLUMN);
+        if (uncompressedCol >= 0) {
+            byte[] data = (byte[]) row[uncompressedCol];
+            ByteBuffer buf = ByteBuffer.wrap(data);
+
+            try (ByteBufferInputStream bis = new ByteBufferInputStream(buf);
+                    FitsInputStream in = new FitsInputStream(bis)) {
+                Object array = Array.newInstance(imageType, tileDims);
+                in.readArrayFully(array);
+                return array;
+            }
+        }
+
+        throw new FitsException("No data found for tile");
+    }
+
+    private int[] getTileIndexes(final int[] pixelPositions) {
+        final int[] tileIndex = new int[imageDims.length];
+
+        for (int i = 0; i < imageDims.length; i++) {
+            tileIndex[i] = pixelPositions[i] / getTileDim(i);
+        }
+
+        return tileIndex;
+    }
+
+    /**
+     * Returns the <i>n</i>-dimensional remainder index of the specified position in the tile that contains that
+     * position.
+     * 
+     * @param  pixelPositions the <i>n</i>-dimensional pixel position in the original image of <i>n</i> dimensions.
+     * 
+     * @return                the <i>n</i>-dimensional index of the specified mage position in the tile that contains
+     *                            thta pixel. Note, that only the last two indices may differ from 0, given that FITS
+     *                            compression tiles are always 2D, affecting only the faster changing array indices (the
+     *                            first two FITS indices or the last two Java indices).
+     * 
+     * @since                 1.24
+     * 
+     * @see                   #getTileRowIndex(int[])
+     */
+    public int[] getTileRemainder(final int[] pixelPositions) {
+        int nm = imageDims.length - tileDims.length;
+
+        int[] rem = new int[imageDims.length];
+
+        for (int i = 0; i < tileDims.length; i++) {
+            rem[nm + i] = pixelPositions[nm + i] % tileDims[i];
+        }
+        return rem;
+    }
+
+    /**
+     * Decompress the data at row <code>rowNumber</code> and column <code>columnIndex</code>.
+     *
+     * @param  columnIndex   The column containing the expected compressed data.
+     * @param  row           The desired row data.
+     *
+     * @return               Object array.
+     *
+     * @throws FitsException If there is no array, or it cannot be decompressed.
+     */
+    private Object decompressRow(final Object[] row, final int columnIndex, ICompressorControl method)
+            throws FitsException {
+        final byte[] bytes = (byte[]) row[columnIndex];
+
+        final ICompressOption option = headerCompressOption.copy();
+        setRowOptions(option, row);
+        return decompressBytes(ByteBuffer.wrap(bytes), method, option).array();
+    }
+
+    /**
+     * Decompress the given row into a primitive class based Buffer.
+     *
+     * @param  row        The row array data.
+     * @param  compressed The compressed data.
+     *
+     * @return            Buffer instance. Never null.
+     */
+    private Buffer decompressBytes(final ByteBuffer compressed, ICompressorControl method, ICompressOption option)
+            throws FitsException {
+        final Buffer buf = bufferType.newBuffer(getTilePixelCount());
+        method.decompress(compressed, buf, option);
+        buf.rewind();
+        return buf;
+    }
+
+    /**
+     * Obtain the table row for the given number.
+     *
+     * @param  pixelPosition The corners of the desired tile.
+     *
+     * @return               The table row that contains the tile for the given image pixel position, or else -1, if the
+     *                           position is outside of the bounds of the compressed image.
+     *
+     * @throws FitsException If the row doesn't exist, or cannot be read.
+     * 
+     * @since                1.24
+     * 
+     * @see                  #getTileRemainder(int[])
+     */
+    public int getTileRowIndex(final int[] pixelPosition) {
+        final int[] tileCounts = getTileCounts();
+        final int[] tileIndex = getTileIndexes(pixelPosition);
+
+        int row = tileIndex[0];
+
+        for (int i = 1; i < tileDims.length; i++) {
+            row *= tileCounts[i - 1];
+            row += tileIndex[i];
+        }
+
+        if (row < 0 || row > compressedImageHDU.getNRows()) {
+            return -1;
+        }
+
+        return row;
+    }
+
+    @Override
+    public Object getCompleteImage() throws ReadBoundsException, IOException {
+        return compressedImageHDU.asImageHDU().getKernel();
+    }
+
+    private void setRowOptions(final ICompressOption option, final Object[] row) {
+        if (option instanceof QuantizeOption) {
+            BinaryTable tab = compressedImageHDU.getData();
+            QuantizeOption qo = (QuantizeOption) option;
+
+            final int scaleCol = tab.indexOf(Compression.ZSCALE_COLUMN);
+            final int zeroCol = tab.indexOf(Compression.ZZERO_COLUMN);
+
+            qo.setBScale(scaleCol >= 0 ? ((double[]) row[scaleCol])[0] : Double.NaN);
+            qo.setBZero(zeroCol >= 0 ? ((double[]) row[zeroCol])[0] : Double.NaN);
+        }
+    }
+
+    @Override
+    public int getNumberOfDimensions() {
+        return imageDims.length;
+    }
+
+    private int[] getTileCounts() throws FitsException {
+        final int n = getNumberOfDimensions();
+        final int[] tableDims = new int[n];
+
+        for (int i = 0; i < n; i++) {
+            int imageLength = imageDims[i];
+            int tileLength = getTileDim(i);
+            tableDims[n - 1 - i] = (int) (((long) imageLength + tileLength - 1) / tileLength);
+        }
+
+        return tableDims;
+    }
+
+    @Override
+    public final Class<?> getImageType() {
+        return imageType;
+    }
+
+    /**
+     * Returns the type of buffer that may be used for holding decompressed data.
+     * 
+     * @return the buffer element type for the decompressed data.
+     * 
+     * @since  1.24
+     * 
+     * @see    #getImageType()
+     */
+    public final ElementType<Buffer> getBufferType() {
+        return bufferType;
+    }
+
+    /**
+     * Obtain the full image dimensions of the image that is represented by this compressed binary table.
+     *
+     * @return The image dimensions.
+     */
+    @Override
+    public int[] getImageDimensions() {
+        return Arrays.copyOf(imageDims, imageDims.length);
+    }
+
+    /**
+     * Return the tile height, that is the number of pixel rows in the 2D image tile.
+     * 
+     * @return [pixels] the number of pixel rows in the tile, in other words the height of the tile.
+     * 
+     * @since  1.24
+     * 
+     * @see    #getTileWidth()
+     */
+    public final int getTileHeight() {
+        return tileDims[0];
+    }
+
+    /**
+     * Return the tile width, that is the number of pixel columns in the 2D image tile.
+     * 
+     * @return [pixels] the number of pixel columns in the tile, in other words the width of the tile.
+     * 
+     * @since  1.24
+     * 
+     * @see    #getTileWidth()
+     */
+    public final int getTileWidth() {
+        return tileDims[1];
+    }
+
+    private int getTileDim(int dim) {
+        int i = dim - imageDims.length + 2;
+        return i < 0 ? 1 : tileDims[i];
+    }
+
+    private long getTilePixelCount() {
+        long size = 1L;
+        for (int i = 0; i < tileDims.length; i++) {
+            size *= tileDims[i];
+        }
+        return size;
+    }
 
     /**
      * Increment the offset within the position array. Note that we never look at the last index since we copy data a
@@ -104,493 +508,4 @@ public class CompressedImageTiler implements ImageTiler {
         return position + length >= 0 && position < dimension;
     }
 
-    private final CompressedImageHDU compressedImageHDU;
-
-    private final List<String> columnNames = new ArrayList<>();
-
-    /**
-     * Only constructor. This will pull commonly accessed elements (header, data) from the HDU.
-     *
-     * @param compressedImageHDU The compressed Image HDU.
-     */
-    public CompressedImageTiler(final CompressedImageHDU compressedImageHDU) {
-        this.compressedImageHDU = compressedImageHDU;
-        init();
-    }
-
-    void init() {
-        final int columnCount = compressedImageHDU.getData().getNCols();
-        final Header header = compressedImageHDU.getHeader();
-
-        for (int index = 0; index < columnCount; index++) {
-            final String ttype = header.getStringValue(Standard.TTYPEn.n(index + 1));
-            if (ttype != null) {
-                addColumn(ttype.trim());
-            }
-        }
-    }
-
-    void addColumn(final String column) {
-        columnNames.add(column);
-    }
-
-    /**
-     * Fill the subset.
-     *
-     * @param  output          The stream to be written to.
-     * @param  imageDimensions The pixel dimensions of the full image (uncompressed and before slicing).
-     * @param  corners         The pixel indices of the corner of the image.
-     * @param  lengths         The pixel dimensions of the subset.
-     * @param  steps           The pixel amount between values.
-     *
-     * @throws IOException     if the underlying stream failed
-     * @throws FitsException   if any header values cannot be retrieved, or the dimensions are incorrect.
-     */
-    void getTile(final ArrayDataOutput output, final int[] imageDimensions, final int[] corners, final int[] lengths,
-            final int[] steps) throws IOException, FitsException {
-
-        final int n = imageDimensions.length;
-        final int[] posits = new int[n];
-
-        // This is the step value for this segment (current row)
-        final int segmentStepValue = steps[n - 1];
-
-        final int segment = lengths[n - 1];
-
-        // The primitive base class of this image's data.
-        final Class<?> base = getBaseType().primitiveClass();
-
-        System.arraycopy(corners, 0, posits, 0, n);
-        final int[] tileDimensions = ArrayFuncs.reverseIndices(getTileDimensions());
-
-        do {
-            // This implies there is some overlap
-            // in the last index (in conjunction
-            // with other tests)
-            final int mx = imageDimensions.length - 1;
-            boolean validSegment = CompressedImageTiler.isValidSegment(posits[mx], lengths[mx], imageDimensions[mx]);
-
-            if (validSegment) {
-                int stepOffset = 0;
-                int pixelsRead = 0;
-                final int[] tileRowPositions = new int[n];
-                System.arraycopy(posits, 0, tileRowPositions, 0, n);
-                while (pixelsRead < segment) {
-                    final int[] tileOffsets = getTileOffsets(tileRowPositions, tileDimensions);
-                    // Multidimensional array
-                    final Object tileData = getDecompressedTileData(tileRowPositions, tileDimensions);
-                    final StandardImageTiler standardImageTiler = new StandardImageTiler(null, -1, tileDimensions, base) {
-                        @Override
-                        protected Object getMemoryImage() {
-                            return tileData;
-                        }
-                    };
-                    final int remaining = segment - pixelsRead;
-
-                    // Apply any remaining steps that didn't get read from the last tile.
-                    tileOffsets[mx] += stepOffset;
-                    final int segmentLength = Math.min(segment, tileDimensions[mx] - tileOffsets[mx]);
-                    final int tileReadLength = Math.max(1, Math.min(remaining, segmentLength));
-
-                    final int[] tileReadLengths = new int[tileDimensions.length];
-                    Arrays.fill(tileReadLengths, 1);
-                    tileReadLengths[tileReadLengths.length - 1] = tileReadLength;
-
-                    final int[] tileSteps = new int[tileDimensions.length];
-                    Arrays.fill(tileSteps, 1);
-                    tileSteps[tileSteps.length - 1] = segmentStepValue;
-
-                    // Slice out a 1-dimensional array as we're reading Pixels row by row.
-                    standardImageTiler.getTile(output, tileOffsets, tileReadLengths, tileSteps);
-                    final int unreadSteps = tileReadLength % segmentStepValue;
-
-                    stepOffset = (unreadSteps > 0) ? segmentStepValue - unreadSteps : 0;
-                    pixelsRead += tileReadLength;
-                    tileRowPositions[mx] = tileRowPositions[mx] + tileReadLength;
-                }
-            }
-        } while (CompressedImageTiler.incrementPosition(corners, posits, lengths, steps));
-        output.flush();
-    }
-
-    /**
-     * Obtain the multidimensional decompressed array of values for the tile at the given position.
-     *
-     * @param  positions      The location to obtain the tile.
-     * @param  tileDimensions The N-dimensional array of a full tile.
-     *
-     * @return                N-dimensional array of values.
-     *
-     * @throws FitsException  For any header read errors.
-     */
-    Object getDecompressedTileData(final int[] positions, final int[] tileDimensions) throws FitsException {
-        final int compressedDataColumnIndex = columnNames.indexOf(Compression.COMPRESSED_DATA_COLUMN);
-        final int uncompressedDataColumnIndex = columnNames.indexOf(Compression.UNCOMPRESSED_DATA_COLUMN);
-        final int gZipCompressedDataColumnIndex = columnNames.indexOf(Compression.GZIP_COMPRESSED_DATA_COLUMN);
-        final Object[] row = getRow(positions, tileDimensions);
-        final Object decompressedArray;
-
-        final byte[] compressedRowData = (byte[]) row[compressedDataColumnIndex];
-        if (compressedRowData.length > 0) {
-            decompressedArray = decompressRow(compressedDataColumnIndex, row);
-        } else if (gZipCompressedDataColumnIndex >= 0) {
-            decompressedArray = decompressRow(gZipCompressedDataColumnIndex, row);
-        } else if (uncompressedDataColumnIndex >= 0) {
-            decompressedArray = row[uncompressedDataColumnIndex];
-        } else {
-            throw new FitsException("Nothing in row to read: (" + Arrays.deepToString(row) + ").");
-        }
-
-        return ArrayFuncs.curl(decompressedArray, tileDimensions);
-    }
-
-    int[] getTileIndexes(final int[] pixelPositions, final int[] tileDimensions) {
-        final int n = pixelPositions.length;
-        final int[] tileIndexes = new int[n];
-
-        for (int i = 0; i < n; i++) {
-            // Positions and tile dimensions are in image index order (ZNAXISn reversed). Table rows use FITS axis
-            // order (NAXIS1 varies fastest), so map each image axis to the corresponding FITS axis index.
-            tileIndexes[n - 1 - i] = pixelPositions[i] / tileDimensions[i];
-        }
-
-        return tileIndexes;
-    }
-
-    /**
-     * Decompress the data at row <code>rowNumber</code> and column <code>columnIndex</code>.
-     *
-     * @param  columnIndex   The column containing the expected compressed data.
-     * @param  row           The desired row data.
-     *
-     * @return               Object array.
-     *
-     * @throws FitsException If there is no array, or it cannot be decompressed.
-     */
-    Object decompressRow(final int columnIndex, final Object[] row) throws FitsException {
-        final byte[] compressedRowData = (byte[]) row[columnIndex];
-
-        // Decompress the row into pixel values.
-        final ByteBuffer compressed = ByteBuffer.wrap(compressedRowData);
-        compressed.rewind();
-
-        try {
-            final Buffer tileBuffer = decompressIntoBuffer(row, compressed);
-            if (hasData(tileBuffer)) {
-                return tileBuffer.array();
-            }
-            throw new FitsException("No tile available at column " + columnIndex + ": (" + Arrays.deepToString(row) + ")");
-        } catch (IllegalStateException illegalStateException) {
-            // This can sometimes happen if the compressed data (or surrounding data) are of incorrect length. The
-            // input is invalid in that case.
-            LOGGER.severe(
-                    "Unable to decompress row data from column " + columnIndex + ": (" + Arrays.deepToString(row) + ")");
-            throw new FitsException(illegalStateException.getMessage(), illegalStateException);
-        }
-    }
-
-    /**
-     * Decompress the given ByteBuffer into a primitive class based Buffer.
-     *
-     * @param  row        The row array data.
-     * @param  compressed The compressed data.
-     *
-     * @return            Buffer instance. Never null.
-     */
-    Buffer decompressIntoBuffer(final Object[] row, final ByteBuffer compressed) throws FitsException {
-        final ElementType<Buffer> bufferElementType = getBaseType();
-        final Buffer tileBuffer = bufferElementType.newBuffer(getTileSize());
-        tileBuffer.rewind();
-        final ICompressorControl compressorControl = getCompressorControl(getBaseType());
-        final ICompressOption option = initCompressionOption(compressorControl.option());
-        initRowOption(option, row);
-        compressorControl.decompress(compressed, tileBuffer, option);
-
-        tileBuffer.rewind();
-        return tileBuffer;
-    }
-
-    ICompressorControl getCompressorControl(final ElementType<? extends Buffer> elementType) {
-        return CompressorProvider.findCompressorControl(getQuantizAlgorithmName(), getCompressionAlgorithmName(),
-                elementType.primitiveClass());
-    }
-
-    ICompressOption initCompressionOption(final ICompressOption option) throws FitsException {
-        final ICompressParameters parameters = option.getCompressionParameters();
-        if (parameters != null) {
-            parameters.getValuesFromHeader(getHeader());
-        }
-
-        option.setTileHeight(getTileHeight()).setTileWidth(getTileWidth());
-
-        return option;
-    }
-
-    ElementType<Buffer> getBaseType() {
-        final int zBitPix = getZBitPix();
-        final ElementType<Buffer> bufferElementType = ElementType.forBitpix(zBitPix);
-        if (bufferElementType == null) {
-            return ElementType.forNearestBitpix(zBitPix);
-        }
-        return bufferElementType;
-    }
-
-    /**
-     * Ensure the Buffer has data that can be used. Tests can override.
-     *
-     * @param  buffer The buffer to check.
-     *
-     * @return        True if there is an array, even an empty one. False otherwise.
-     */
-    boolean hasData(final Buffer buffer) {
-        return buffer.hasArray();
-    }
-
-    /**
-     * Obtain the row for the given number. Tests can override this to alleviate the need to create an HDU.
-     *
-     * @param  positions      The corners of the desired tile.
-     * @param  tileDimensions The dimensions of a (de)compressed tile.
-     *
-     * @return                Object array row.
-     *
-     * @throws FitsException  If the row doesn't exist, or cannot be read.
-     */
-    Object[] getRow(final int[] positions, final int[] tileDimensions) throws FitsException {
-        final int[] tileIndexes = getTileIndexes(positions, tileDimensions);
-        final int rowNumber = getRowNumber(tileIndexes);
-        return compressedImageHDU.getRow(rowNumber);
-    }
-
-    int getRowNumber(final int[] tileIndexes) throws FitsException {
-        int offset = 0;
-        final int[] tableDimensions = getTableDimensions();
-        for (int i = 0; i < tableDimensions.length; i++) {
-            if (i > 0) {
-                offset += tileIndexes[i] * tableDimensions[i - 1];
-            } else {
-                offset += tileIndexes[i];
-            }
-        }
-        return offset;
-    }
-
-    /**
-     * Obtain the starting corner within the starting tile.
-     *
-     * @param  corners The pixel corners specified.
-     *
-     * @return         Multidimensional array of pixel corners
-     */
-    int[] getTileOffsets(final int[] corners, final int[] tileDimensions) {
-        final int numberOfDimensions = getNumberOfDimensions();
-        final int[] tileOffsets = new int[numberOfDimensions];
-
-        for (int i = 0; i < numberOfDimensions; i++) {
-            final int tileDimension = tileDimensions[i];
-            final int pixelOffset = corners[i];
-            if (pixelOffset % tileDimension == 0 || tileDimension == 1) {
-                tileOffsets[i] = 0;
-            } else {
-                final int currentTile = corners[i] / tileDimensions[i];
-                final int lastTile = Math.max(0, currentTile - 1);
-
-                // Account for the zeroth index by adding another tile dimension at the end.
-                final int pixelsToEndOfLastTile = (lastTile * tileDimension) + tileDimension;
-                final int tileOffset;
-                if (pixelOffset < tileDimension) {
-                    tileOffset = pixelOffset;
-                } else {
-                    tileOffset = pixelOffset - pixelsToEndOfLastTile;
-                }
-
-                tileOffsets[i] = tileOffset;
-            }
-        }
-
-        return tileOffsets;
-    }
-
-    @Override
-    public Object getCompleteImage() throws ReadBoundsException, IOException {
-        try {
-            return compressedImageHDU.asImageHDU().getKernel();
-        } catch (FitsException fitsException) {
-            throw new IOException(fitsException.getMessage(), fitsException);
-        }
-    }
-
-    @Override
-    public void getTile(Object output, int[] corners, int[] lengths) throws IOException {
-        final int[] steps = new int[lengths.length];
-        Arrays.fill(steps, 1);
-        getTile(output, corners, lengths, steps);
-    }
-
-    @Override
-    public void getTile(Object output, int[] corners, int[] lengths, int[] steps) throws IOException {
-        final int[] imageDimensions = getImageDimensions();
-
-        if (corners.length != imageDimensions.length || lengths.length != imageDimensions.length
-                || steps.length != imageDimensions.length) {
-            throw new IOException("Inconsistent sub-image request");
-        }
-        if (output == null) {
-            throw new IOException("Attempt to write to null data output");
-        }
-        for (int i = 0; i < imageDimensions.length; i++) {
-            if (corners[i] < 0 || lengths[i] < 0 || corners[i] + lengths[i] > imageDimensions[i]) {
-                throw new IOException("Sub-image not within image");
-            }
-        }
-
-        if (!(output instanceof ArrayDataOutput)) {
-            throw new UnsupportedOperationException("Only streaming to ArrayDataOutput is supported.  "
-                    + "See getTile(ArrayDataOutput, int[], int[], int[].");
-        }
-        try {
-            getTile((ArrayDataOutput) output, imageDimensions, corners, lengths, steps);
-        } catch (FitsException fitsException) {
-            throw new IOException(fitsException.getMessage(), fitsException);
-        }
-    }
-
-    @Override
-    public Object getTile(int[] corners, int[] lengths) throws IOException {
-        throw new UnsupportedOperationException(
-                "Only streaming to ArrayDataOutput is supported.  " + "See getTile(ArrayDataOutput, int[], int[], int[].");
-    }
-
-    void initRowOption(final ICompressOption option, final Object[] row) {
-        final int zScaleColumnIndex = columnNames.indexOf(Compression.ZSCALE_COLUMN);
-        final int zZeroColumnIndex = columnNames.indexOf(Compression.ZZERO_COLUMN);
-        if (option instanceof QuantizeOption) {
-            final double bScale = zScaleColumnIndex >= 0 ? ((double[]) row[zScaleColumnIndex])[0] : Double.NaN;
-            ((QuantizeOption) option).setBScale(bScale);
-
-            final double bZero = zZeroColumnIndex >= 0 ? ((double[]) row[zZeroColumnIndex])[0] : Double.NaN;
-            ((QuantizeOption) option).setBZero(bZero);
-        }
-    }
-
-    Header getHeader() {
-        return compressedImageHDU.getHeader();
-    }
-
-    private String getQuantizAlgorithmName() {
-        return getHeader().getStringValue(Compression.ZQUANTIZ);
-    }
-
-    private String getCompressionAlgorithmName() {
-        return getHeader().getStringValue(Compression.ZCMPTYPE);
-    }
-
-    int getBlockSize() {
-        final int axesLength = getNumberOfDimensions();
-        for (int i = 0; i < axesLength; i++) {
-            final int nextAxis = i + 1;
-            final String zNameValue = getHeader().getStringValue(Compression.ZNAMEn.n(nextAxis));
-            if (Compression.BLOCKSIZE.equals(zNameValue)) {
-                return getHeader().getIntValue(Compression.ZVALn.n(nextAxis));
-            }
-        }
-
-        return DEFAULT_BLOCK_SIZE;
-    }
-
-    /**
-     * Obtain the dimension count of this image (ZNAXIS). Tests can override.
-     *
-     * @return integer of dimension count. Never null.
-     */
-    int getNumberOfDimensions() {
-        return getHeader().getIntValue(Compression.ZNAXIS);
-    }
-
-    int getZBitPix() {
-        return getHeader().getIntValue(Compression.ZBITPIX);
-    }
-
-    int getImageAxisLength(final int axis) {
-        return getHeader().getIntValue(Compression.ZNAXISn.n(axis));
-    }
-
-    int[] getTableDimensions() throws FitsException {
-        final int n = getNumberOfDimensions();
-        final int[] tableDimensions = new int[n];
-        for (int i = 0; i < n; i++) {
-            tableDimensions[i] = Double
-                    .valueOf(Math
-                            .ceil(Integer.valueOf(getImageAxisLength(i + 1)).doubleValue() / getTileDimensionLength(i + 1)))
-                    .intValue();
-        }
-
-        return tableDimensions;
-    }
-
-    /**
-     * Obtain the full image dimensions of the image that is represented by this compressed binary table.
-     *
-     * @return The image dimensions.
-     */
-    int[] getImageDimensions() {
-        final int n = getNumberOfDimensions();
-        final int[] imageDimensions = new int[n];
-        final Header header = getHeader();
-        for (int i = 0; i < n; i++) {
-            imageDimensions[n - i - 1] = header.getIntValue(Compression.ZNAXISn.n(i + 1));
-        }
-
-        return imageDimensions;
-    }
-
-    int getTileHeight() {
-        return getHeader().getIntValue(Compression.ZTILEn.n(2), 1);
-    }
-
-    int getTileWidth() {
-        return getHeader().getIntValue(Compression.ZTILEn.n(1), getHeader().getIntValue(Compression.ZNAXISn.n(1)));
-    }
-
-    int[] getTileDimensions() throws FitsException {
-        final int totalDimensions = getNumberOfDimensions();
-        final int[] tileDimensions = new int[totalDimensions];
-        for (int n = 0; n < totalDimensions; n++) {
-            tileDimensions[n] = getTileDimensionLength(n + 1);
-        }
-
-        return tileDimensions;
-    }
-
-    int getTileDimensionLength(final int dimension) throws FitsException {
-        final int totalDimensions = getNumberOfDimensions();
-
-        if (dimension < 1) {
-            throw new FitsException("Dimensions are 1-based (got " + dimension + ").");
-        }
-        if (dimension > totalDimensions) {
-            throw new FitsException("Trying to get tile for dimension " + dimension + " where there are only "
-                    + totalDimensions + " dimensions in total.");
-        }
-
-        final int dimensionLength;
-        if (dimension == 1) {
-            dimensionLength = getHeader().getIntValue(Compression.ZTILEn.n(1),
-                    getHeader().getIntValue(Compression.ZNAXISn.n(1)));
-        } else {
-            dimensionLength = getHeader().getIntValue(Compression.ZTILEn.n(dimension), 1);
-        }
-
-        return dimensionLength;
-    }
-
-    int getTileSize() {
-        final int n = getNumberOfDimensions();
-        int tileSize = getHeader().getIntValue(Compression.ZTILEn.n(1), getHeader().getIntValue(Compression.ZNAXISn.n(1)));
-        for (int i = 2; i <= n; i++) {
-            tileSize *= getHeader().getIntValue(Compression.ZTILEn.n(i), 1);
-        }
-
-        return tileSize;
-    }
 }

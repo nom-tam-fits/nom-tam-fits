@@ -71,20 +71,15 @@ package nom.tam.image.compression;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
-import java.io.IOException;
 import java.lang.reflect.Array;
-import java.nio.Buffer;
 import java.nio.ByteBuffer;
-import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.List;
-import java.util.Random;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+
+import nom.tam.fits.BinaryTable;
 
 /*
  * #%L
@@ -123,19 +118,12 @@ import nom.tam.fits.FitsFactory;
 import nom.tam.fits.FitsUtil;
 import nom.tam.fits.Header;
 import nom.tam.fits.ImageHDU;
-import nom.tam.fits.compression.algorithm.api.ICompressOption;
-import nom.tam.fits.compression.algorithm.api.ICompressorControl;
-import nom.tam.fits.compression.algorithm.hcompress.HCompressorOption;
-import nom.tam.fits.compression.algorithm.quant.QuantizeOption;
-import nom.tam.fits.compression.algorithm.rice.RiceCompressOption;
-import nom.tam.fits.compression.provider.param.api.ICompressParameters;
-import nom.tam.fits.compression.provider.param.rice.RiceCompressParameters;
 import nom.tam.fits.header.Compression;
 import nom.tam.fits.header.Standard;
 import nom.tam.image.StreamingTileImageData;
 import nom.tam.image.compression.hdu.CompressedImageHDU;
 import nom.tam.util.ArrayDataOutput;
-import nom.tam.util.ArrayFuncs;
+import nom.tam.util.ByteBufferOutputStream;
 import nom.tam.util.DefaultMethodsTest;
 import nom.tam.util.FitsInputStream;
 import nom.tam.util.FitsOutputStream;
@@ -149,15 +137,44 @@ public class CompressedImageTilerTest {
         LOGGER.setLevel(Level.INFO);
     }
 
+    private CompressedImageHDU makeCompressedHDU(Class<?> primitiveType, int[] imageSize, int[] tileSize, String algo) {
+        if (ElementType.forClass(primitiveType).bitPix() == 0) {
+            throw new FitsException(primitiveType.getClass().getName() + " is not a primitive number type");
+        }
+
+        ImageHDU imageHDU = (ImageHDU) Fits.makeHDU(Array.newInstance(primitiveType, imageSize));
+        CompressedImageHDU compressed = CompressedImageHDU.fromImageHDU(imageHDU, tileSize);
+        compressed.setCompressAlgorithm(algo);
+        compressed.compress();
+        return compressed;
+    }
+
+    private CompressedImageHDU makeCompressedHDU(Class<?> primitiveType, int[] imageSize, int[] tileSize) {
+        return makeCompressedHDU(primitiveType, imageSize, tileSize, Compression.ZCMPTYPE_GZIP_1);
+    }
+
+    private CompressedImageHDU makeCompressedHDU(Class<?> primitiveType, int[] imageSize) {
+        return makeCompressedHDU(primitiveType, imageSize, null);
+    }
+
+    private CompressedImageTiler makeTiler(Class<?> primitiveType, int[] imageSize, int[] tileSize) throws FitsException {
+        return new CompressedImageTiler(makeCompressedHDU(primitiveType, imageSize, tileSize));
+    }
+
+    private CompressedImageTiler makeTiler(Class<?> primitiveType, int[] imageSize) throws FitsException {
+        return makeTiler(primitiveType, imageSize, null);
+    }
+
     @Test
-    public void doCompressedImageTileTest() throws Exception {
+    public void testCompressedImageTile() throws Exception {
         final File sourceFile = new File("src/test/resources/nom/tam/image/provided/m13real_rice.fits");
         final int[] cornerStarts = new int[] {10, 10};
         final int[] lengths = new int[] {20, 20};
         final int[] steps = new int[] {1, 2};
-        final ByteArrayOutputStream byteArrayOutputStream = new ByteArrayOutputStream();
+
+        final ByteArrayOutputStream bout = new ByteArrayOutputStream();
         try (final Fits sourceFits = new Fits(sourceFile, true);
-                final FitsOutputStream fitsOutputStream = new FitsOutputStream(byteArrayOutputStream);
+                final FitsOutputStream fitsOutputStream = new FitsOutputStream(bout);
                 final Fits outputFits = new Fits()) {
             final CompressedImageHDU compressedImageHDU = (CompressedImageHDU) sourceFits.getHDU(1);
 
@@ -183,8 +200,7 @@ public class CompressedImageTilerTest {
             outputFits.write(fitsOutputStream);
         }
 
-        try (final FitsInputStream fitsInputStream = new FitsInputStream(
-                new ByteArrayInputStream(byteArrayOutputStream.toByteArray()));
+        try (final FitsInputStream fitsInputStream = new FitsInputStream(new ByteArrayInputStream(bout.toByteArray()));
                 final Fits testFits = new Fits(fitsInputStream)) {
             final ImageHDU imageHDU = (ImageHDU) testFits.readHDU();
             Assertions.assertArrayEquals(new int[] {10, 5}, imageHDU.getAxes());
@@ -192,7 +208,7 @@ public class CompressedImageTilerTest {
     }
 
     @Test
-    public void doCompressedImageTest() throws Exception {
+    public void testCompressedImage() throws Exception {
         final File sourceFile = new File("src/test/resources/nom/tam/image/provided/m13real_rice.fits");
 
         try (final Fits sourceFits = new Fits(sourceFile, true)) {
@@ -202,41 +218,37 @@ public class CompressedImageTilerTest {
                     .forBitpix(cfitsioTable.getHeader().getIntValue(Compression.ZBITPIX));
             final CompressedImageTiler testSubject = new CompressedImageTiler(cfitsioTable);
 
-            ByteArrayOutputStream byteArrayOutputStream = new ByteArrayOutputStream();
+            ByteArrayOutputStream bout = new ByteArrayOutputStream();
 
             final int[] cornerStarts = new int[] {10, 10};
             final int[] lengths = new int[] {20, 20};
             final int[] steps = new int[] {1, 1};
 
-            try (ArrayDataOutput arrayDataOutput = new FitsOutputStream(byteArrayOutputStream)) {
-                testSubject.getTile(arrayDataOutput, cornerStarts, lengths, steps);
-                arrayDataOutput.flush();
+            try (FitsOutputStream out = new FitsOutputStream(bout)) {
+                testSubject.getTile(out, cornerStarts, lengths, steps);
+                out.flush();
             }
 
-            byte[] data = byteArrayOutputStream.toByteArray();
+            byte[] data = bout.toByteArray();
             Assertions.assertEquals((lengths[0] * lengths[1] * elementType.size()), data.length);
 
             Assertions.assertArrayEquals((float[][]) cfitsioTable.asImageHDU().getData().getData(),
                     (float[][]) testSubject.getCompleteImage());
 
-            Assertions.assertThrows(UnsupportedOperationException.class, () -> testSubject.getTile(cornerStarts, lengths));
-            Assertions.assertThrows(UnsupportedOperationException.class,
-                    () -> testSubject.getTile(Array.newInstance(Integer.class, 20 * 20), cornerStarts, lengths));
+            bout = new ByteArrayOutputStream();
 
-            byteArrayOutputStream = new ByteArrayOutputStream();
-
-            try (ArrayDataOutput arrayDataOutput = new FitsOutputStream(byteArrayOutputStream)) {
-                testSubject.getTile(arrayDataOutput, cornerStarts, lengths);
-                arrayDataOutput.flush();
+            try (FitsOutputStream out = new FitsOutputStream(bout)) {
+                testSubject.getTile(out, cornerStarts, lengths);
+                out.flush();
             }
 
-            data = byteArrayOutputStream.toByteArray();
+            data = bout.toByteArray();
             Assertions.assertEquals((lengths[0] * lengths[1] * elementType.size()), data.length);
         }
     }
 
     @Test
-    public void doGetCompleteImageFail() throws Exception {
+    public void testGetCompleteImageFail() throws Exception {
         final File sourceFile = new File("src/test/resources/nom/tam/image/provided/m13real_rice.fits");
         try (final Fits sourceFits = new Fits(sourceFile, true)) {
 
@@ -251,169 +263,38 @@ public class CompressedImageTilerTest {
 
             final CompressedImageTiler testSubject = new CompressedImageTiler(compressedImageHDU);
 
-            Assertions.assertThrows(IOException.class, () -> testSubject.getCompleteImage());
+            Assertions.assertThrows(FitsException.class, () -> testSubject.getCompleteImage());
         }
     }
 
     @Test
-    public void doTestGetTileFail() throws Exception {
+    public void testGetTileFail() throws Exception {
         final File sourceFile = new File("src/test/resources/nom/tam/image/provided/m13real_rice.fits");
         try (final Fits sourceFits = new Fits(sourceFile, true)) {
 
             final CompressedImageHDU compressedImageHDU = (CompressedImageHDU) sourceFits.getHDU(1);
             final CompressedImageTiler testSubject = new CompressedImageTiler(compressedImageHDU) {
                 @Override
-                void getTile(ArrayDataOutput output, int[] imageDimensions, int[] corners, int[] lengths, int[] steps)
+                public void writeTile(ArrayDataOutput output, int[] corners, int[] lengths, int[] steps)
                         throws FitsException {
                     throw new FitsException("Test error");
                 }
             };
 
             try (final ArrayDataOutput arrayDataOutput = new DefaultMethodsTest.DefaultOutput()) {
-                Assertions.assertThrows(IOException.class,
+                Assertions.assertThrows(FitsException.class,
                         () -> testSubject.getTile(arrayDataOutput, new int[2], new int[2]));
             }
 
             try (final ArrayDataOutput arrayDataOutput = new DefaultMethodsTest.DefaultOutput()) {
-                Assertions.assertThrows(IOException.class,
+                Assertions.assertThrows(FitsException.class,
                         () -> testSubject.getTile(arrayDataOutput, new int[2], new int[2], new int[2]));
             }
-
-            Assertions.assertThrows(UnsupportedOperationException.class, () -> testSubject.getTile(new int[2], new int[2]));
         }
     }
 
     @Test
-    public void doTestInitCompressionOption() throws Exception {
-        final File sourceFile = new File("src/test/resources/nom/tam/image/provided/m13real_rice.fits");
-        try (final Fits sourceFits = new Fits(sourceFile, true)) {
-
-            final CompressedImageHDU cfitsioTable = (CompressedImageHDU) sourceFits.getHDU(1);
-            final RiceCompressOption riceCompressOption = new RiceCompressOption();
-            final RiceCompressParameters parameters = new RiceCompressParameters(riceCompressOption);
-            final RiceCompressOption option = new RiceCompressOption() {
-                @Override
-                public RiceCompressParameters getCompressionParameters() {
-                    return parameters;
-                }
-            };
-
-            final QuantizeOption quantizeOption = new QuantizeOption(option);
-
-            final ICompressorControl compressorControl = new ICompressorControl() {
-                @Override
-                public boolean compress(Buffer in, ByteBuffer out, ICompressOption option) {
-                    return false;
-                }
-
-                @Override
-                public void decompress(ByteBuffer in, Buffer out, ICompressOption option) {
-                }
-
-                @Override
-                public ICompressOption option() {
-                    return option;
-                }
-            };
-
-            final CompressedImageTiler testSubject = new CompressedImageTiler(cfitsioTable) {
-                @Override
-                ICompressorControl getCompressorControl(ElementType<? extends Buffer> elementType) {
-                    return compressorControl;
-                }
-            };
-
-            testSubject.initCompressionOption(option);
-            Assertions.assertEquals(32, option.getBlockSize());
-            Assertions.assertEquals(RiceCompressOption.DEFAULT_RICE_BYTEPIX, option.getBytePix());
-
-            testSubject.initCompressionOption(quantizeOption);
-            Assertions.assertEquals(quantizeOption.getBScale(), Double.NaN, 0.0D);
-            Assertions.assertEquals(quantizeOption.getBZero(), Double.NaN, 0.0D);
-
-            final AtomicBoolean headerParametersLoaded = new AtomicBoolean(false);
-            final RiceCompressOption trackingOption = new RiceCompressOption() {
-                @Override
-                public RiceCompressParameters getCompressionParameters() {
-                    return new RiceCompressParameters(this) {
-                        @Override
-                        public void getValuesFromHeader(final Header header) throws nom.tam.fits.HeaderCardException {
-                            headerParametersLoaded.set(true);
-                            super.getValuesFromHeader(header);
-                        }
-                    };
-                }
-            };
-            testSubject.initCompressionOption(trackingOption);
-            Assertions.assertTrue(headerParametersLoaded.get(), "getValuesFromHeader should load Rice parameters");
-
-            final ICompressOption noParametersOption = createOptionWithoutParameters();
-            testSubject.initCompressionOption(noParametersOption);
-            Assertions.assertEquals(cfitsioTable.getHeader().getIntValue(Compression.ZTILEn.n(2), 1),
-                    noParametersOption.getTileHeight());
-
-            // Should be ignored.
-            final HCompressorOption ignoredOption = new HCompressorOption();
-            testSubject.initCompressionOption(ignoredOption);
-            Assertions.assertEquals(1, ignoredOption.getTileHeight());
-        }
-    }
-
-    private static ICompressOption createOptionWithoutParameters() {
-        return new ICompressOption() {
-            private int tileHeight;
-            private int tileWidth;
-
-            @Override
-            public ICompressOption copy() {
-                return this;
-            }
-
-            @Override
-            public ICompressParameters getCompressionParameters() {
-                return null;
-            }
-
-            @Override
-            public boolean isLossyCompression() {
-                return false;
-            }
-
-            @Override
-            public void setParameters(final ICompressParameters parameters) {
-            }
-
-            @Override
-            public ICompressOption setTileHeight(final int value) {
-                tileHeight = value;
-                return this;
-            }
-
-            @Override
-            public ICompressOption setTileWidth(final int value) {
-                tileWidth = value;
-                return this;
-            }
-
-            @Override
-            public int getTileHeight() {
-                return tileHeight;
-            }
-
-            @Override
-            public int getTileWidth() {
-                return tileWidth;
-            }
-
-            @Override
-            public <T> T unwrap(final Class<T> clazz) {
-                return null;
-            }
-        };
-    }
-
-    @Test
-    public void doTestInitIgnoresMissingColumnType() throws Exception {
+    public void testInitIgnoresMissingColumnType() throws Exception {
         final File sourceFile = new File("src/test/resources/nom/tam/image/provided/m13_rice.fits");
         try (final Fits sourceFits = new Fits(sourceFile, true)) {
             final CompressedImageHDU compressedImageHDU = (CompressedImageHDU) sourceFits.getHDU(1);
@@ -424,7 +305,7 @@ public class CompressedImageTilerTest {
     }
 
     @Test
-    public void doTestIncrementPositionMultiDimensional() {
+    public void testIncrementPositionMultiDimensional() {
         final int[] start = new int[] {0, 0, 0};
         final int[] current = new int[] {0, 0, 0};
         final int[] lengths = new int[] {2, 2, 2};
@@ -438,127 +319,46 @@ public class CompressedImageTilerTest {
     }
 
     @Test
-    public void doTestGetTileOffsetsForRowWiseTiling() {
-        final CompressedImageTiler testSubject = new CompressedImageTiler(null) {
-            @Override
-            void init() {
-            }
-
-            @Override
-            int getNumberOfDimensions() {
-                return 2;
-            }
-        };
-
-        final int[] offsets = testSubject.getTileOffsets(new int[] {1115, 523}, new int[] {1, 2112});
+    public void testGetTileOffsetsForRowWiseTiling() {
+        final CompressedImageTiler testSubject = makeTiler(int.class, new int[] {1, 2112});
+        final int[] offsets = testSubject.getTileRemainder(new int[] {1115, 523});
         Assertions.assertEquals(0, offsets[0], "row-wise tile offset along axis 2");
         Assertions.assertEquals(523, offsets[1]);
     }
 
     @Test
-    public void doTestGetTileRejectsNegativeLength() throws Exception {
-        final CompressedImageTiler testSubject = new CompressedImageTiler(null) {
-            @Override
-            void init() {
-            }
-
-            @Override
-            int[] getImageDimensions() {
-                return new int[] {100, 100};
-            }
-        };
+    public void testGetTileRejectsNegativeLength() throws Exception {
+        final CompressedImageTiler testSubject = makeTiler(int.class, new int[] {100, 100});
 
         try (final ArrayDataOutput output = new FitsOutputStream(new ByteArrayOutputStream())) {
-            Assertions.assertThrows(IOException.class,
+            Assertions.assertThrows(FitsException.class,
                     () -> testSubject.getTile(output, new int[] {0, 0}, new int[] {10, -1}, new int[] {1, 1}));
         }
     }
 
     @Test
-    public void doTestGetTileOffsetsOnTileBoundary() {
-        final CompressedImageTiler testSubject = new CompressedImageTiler(null) {
-            @Override
-            void init() {
-            }
+    public void testGetTileOffsetsOnTileBoundary() {
+        final CompressedImageTiler testSubject = makeTiler(int.class, new int[] {100, 100});
 
-            @Override
-            int getNumberOfDimensions() {
-                return 2;
-            }
-        };
-
-        Assertions.assertArrayEquals(new int[] {0, 0},
-                testSubject.getTileOffsets(new int[] {100, 200}, new int[] {100, 100}));
+        Assertions.assertArrayEquals(new int[] {0, 0}, testSubject.getTileRemainder(new int[] {100, 200}));
     }
 
     @Test
-    public void doTestGetTileSkipsInvalidSegment() throws Exception {
-        final CompressedImageTiler testSubject = new CompressedImageTiler(null) {
-            @Override
-            void init() {
-            }
-
-            @Override
-            int getZBitPix() {
-                return 16;
-            }
-
-            @Override
-            int[] getTileDimensions() {
-                return new int[] {10, 10};
-            }
-
-            @Override
-            int getNumberOfDimensions() {
-                return 2;
-            }
-
-            @Override
-            Object getDecompressedTileData(final int[] positions, final int[] tileDimensions) {
-                return new short[10][10];
-            }
-        };
+    public void testGetTileSkipsInvalidSegment() throws Exception {
+        final CompressedImageTiler testSubject = makeTiler(short.class, new int[] {10, 10});
 
         final ByteArrayOutputStream outputByteStream = new ByteArrayOutputStream();
         try (final ArrayDataOutput output = new FitsOutputStream(outputByteStream)) {
-            testSubject.getTile(output, new int[] {10, 10}, new int[] {0, 10}, new int[] {2, 2}, new int[] {1, 1});
+            testSubject.getTile(output, new int[] {10, 10}, new int[] {2, 2}, new int[] {1, 1});
         }
 
         Assertions.assertEquals(0, outputByteStream.size());
     }
 
     @Test
-    public void doTestGetTileAppliesStepOffsetAcrossTiles() throws Exception {
-        final CompressedImageTiler testSubject = new CompressedImageTiler(null) {
-            @Override
-            void init() {
-            }
+    public void testGetTileAppliesStepOffsetAcrossTiles() throws Exception {
+        final CompressedImageTiler testSubject = makeTiler(short.class, new int[] {100, 100}, new int[] {10, 10});
 
-            @Override
-            int getZBitPix() {
-                return 16;
-            }
-
-            @Override
-            int[] getTileDimensions() {
-                return new int[] {10, 10};
-            }
-
-            @Override
-            int getNumberOfDimensions() {
-                return 2;
-            }
-
-            @Override
-            int[] getImageDimensions() {
-                return new int[] {100, 100};
-            }
-
-            @Override
-            Object getDecompressedTileData(final int[] positions, final int[] tileDimensions) {
-                return new short[10][10];
-            }
-        };
         final ByteArrayOutputStream byteArrayOutputStream = new ByteArrayOutputStream();
 
         try (final ArrayDataOutput arrayDataOutput = new FitsOutputStream(byteArrayOutputStream)) {
@@ -570,7 +370,7 @@ public class CompressedImageTilerTest {
     }
 
     @Test
-    public void doTestDecompressIntoBufferLoadsRiceParametersFromHeader() throws Exception {
+    public void testDecompressIntoBufferLoadsRiceParametersFromHeader() throws Exception {
         final File sourceFile = new File("src/test/resources/nom/tam/image/provided/m13_rice.fits");
         try (final Fits sourceFits = new Fits(sourceFile, true)) {
             final CompressedImageHDU compressedImageHDU = (CompressedImageHDU) sourceFits.getHDU(1);
@@ -587,7 +387,7 @@ public class CompressedImageTilerTest {
     }
 
     @Test
-    public void doTestM13RealRice() throws Exception {
+    public void testM13RealRice() throws Exception {
         final File sourceFile = new File("src/test/resources/nom/tam/image/provided/m13real_rice.fits");
 
         try (final Fits sourceFits = new Fits(sourceFile, true)) {
@@ -642,291 +442,97 @@ public class CompressedImageTilerTest {
     }
 
     @Test
-    public void testDecompressRowFitsException() {
-        final List<String> columnNames = new ArrayList<>();
-        columnNames.add(Compression.COMPRESSED_DATA_COLUMN);
-        columnNames.add(Compression.GZIP_COMPRESSED_DATA_COLUMN);
+    public void testGetGZIPTileData() throws Exception {
+        CompressedImageHDU cHDU = makeCompressedHDU(float.class, new int[] {12, 4}, new int[] {4, 12});
 
-        final ElementType<Buffer> bufferElementType = ElementType.forBitpix(32);
-        final Buffer buffer = bufferElementType.newBuffer(12 * 4);
+        float[][] data = new float[12][4];
 
-        final byte[] gzipData = new byte[12];
-        final Random random = new Random(42);
-        random.nextBytes(gzipData);
+        int cCol = cHDU.findColumn(Compression.COMPRESSED_DATA_COLUMN);
 
-        final Object[] rowData = new Object[] {new byte[0], gzipData};
-        final CompressedImageTiler testSubject = new CompressedImageTiler(null) {
-            @Override
-            void init() {
-                for (final String columnName : columnNames) {
-                    addColumn(columnName);
-                }
-            }
+        BinaryTable tab = cHDU.getData();
+        tab.getDescriptor(cCol).name(Compression.GZIP_COMPRESSED_DATA_COLUMN);
 
-            @Override
-            boolean hasData(final Buffer buffer) {
-                return false;
-            }
+        final CompressedImageTiler testSubject = new CompressedImageTiler(cHDU);
 
-            @Override
-            Buffer decompressIntoBuffer(Object[] row, ByteBuffer compressed) {
-                return buffer;
-            }
-        };
-
-        Assertions.assertThrows(FitsException.class, () -> testSubject.decompressRow(0, rowData));
+        final Object multiDimensionalArray = testSubject.getMultidimTile(new int[] {0, 0}, new int[] {12, 4});
+        Assertions.assertArrayEquals(data, (float[][]) multiDimensionalArray);
     }
 
     @Test
-    public void testDecompressRowIllegalStateException() {
-        final List<String> columnNames = new ArrayList<>();
-        columnNames.add(Compression.COMPRESSED_DATA_COLUMN);
-        columnNames.add(Compression.GZIP_COMPRESSED_DATA_COLUMN);
+    public void testGetUncompressedTileData() throws Exception {
+        CompressedImageHDU cHDU = makeCompressedHDU(float.class, new int[] {12, 4}, new int[] {4, 12});
 
-        final byte[] gzipData = new byte[12];
-        final Random random = new Random(42);
-        random.nextBytes(gzipData);
+        float[][] data = new float[12][4];
+        for (int i = 0; i < data.length; i++)
+            for (int j = 0; j < data[i].length; j++)
+                data[i][j] = i + j;
 
-        final Object[] rowData = new Object[] {new byte[0], gzipData};
-        final CompressedImageTiler testSubject = new CompressedImageTiler(null) {
-            @Override
-            void init() {
-                for (final String columnName : columnNames) {
-                    addColumn(columnName);
-                }
-            }
+        byte[] bytes = new byte[Float.BYTES * data.length * data[0].length];
+        ByteBuffer buf = ByteBuffer.wrap(bytes);
 
-            @Override
-            boolean hasData(final Buffer buffer) {
-                return false;
-            }
+        try (ByteBufferOutputStream out = new ByteBufferOutputStream(buf);
+                FitsOutputStream fout = new FitsOutputStream(out)) {
+            fout.writeArray(data);
+        }
 
-            @Override
-            Buffer decompressIntoBuffer(Object[] row, ByteBuffer compressed) {
-                throw new IllegalStateException("Cannot decompress.");
-            }
-        };
+        cHDU.deleteColumnsIndexZero(0, cHDU.getNCols());
 
-        Assertions.assertThrows(FitsException.class, () -> testSubject.decompressRow(0, rowData));
+        int uCol = cHDU.addColumn(new byte[][] {bytes}) - 1;
+
+        BinaryTable tab = cHDU.getData();
+        tab.getDescriptor(uCol).name(Compression.UNCOMPRESSED_DATA_COLUMN);
+
+        final CompressedImageTiler testSubject = new CompressedImageTiler(cHDU);
+
+        final float[][] recovered = (float[][]) testSubject.getMultidimTile(new int[] {0, 0}, new int[] {12, 4});
+
+        Assertions.assertEquals(data.length, recovered.length);
+        Assertions.assertEquals(data[0].length, recovered[0].length);
+        Assertions.assertArrayEquals(data, recovered);
     }
 
     @Test
-    public void doGetNoTileData() {
-        final List<String> columnNames = new ArrayList<>();
-        columnNames.add(Compression.COMPRESSED_DATA_COLUMN);
-        columnNames.add(Compression.ZZERO_COLUMN);
+    public void testGetTileError() throws Exception {
+        final CompressedImageTiler testSubject = makeTiler(int.class, new int[] {1, 2, 4});
 
-        final Object[] rowData = new Object[] {new byte[0]};
-        final CompressedImageTiler testSubject = new CompressedImageTiler(null) {
-            @Override
-            void init() {
-                for (final String columnName : columnNames) {
-                    addColumn(columnName);
-                }
-            }
-
-            @Override
-            Object decompressRow(int columnIndex, Object[] row) {
-                if (columnIndex == 0) {
-                    return rowData[0];
-                }
-                throw new RuntimeException("Should not get here as index should always be zero (0).");
-            }
-
-            @Override
-            Object[] getRow(int[] positions, int[] tileDimensions) {
-                return rowData;
-            }
-
-            @Override
-            boolean hasData(final Buffer buffer) {
-                return true;
-            }
-        };
-
+        Assertions.assertThrows(FitsException.class, () -> testSubject.getTile(new int[] {1, 1}, new int[0], new int[0]));
         Assertions.assertThrows(FitsException.class,
-                () -> testSubject.getDecompressedTileData(new int[] {0, 0}, new int[] {16, 4}));
-    }
-
-    @Test
-    public void doGetGZIPTileData() throws Exception {
-        final List<String> columnNames = new ArrayList<>();
-        columnNames.add(Compression.COMPRESSED_DATA_COLUMN);
-        columnNames.add(Compression.GZIP_COMPRESSED_DATA_COLUMN);
-
-        final float[] uncompressedArray = new float[16 * 4];
-        Arrays.fill(uncompressedArray, 1.0F);
-
-        final byte[] gzipArray = new byte[16];
-        final Object[] rowData = new Object[] {new byte[0], gzipArray};
-        final CompressedImageTiler testSubject = new CompressedImageTiler(null) {
-            @Override
-            void init() {
-                for (final String columnName : columnNames) {
-                    addColumn(columnName);
-                }
-            }
-
-            @Override
-            Object[] getRow(int[] positions, int[] tileDimensions) {
-                return rowData;
-            }
-
-            @Override
-            Object decompressRow(int columnIndex, Object[] row) {
-                return uncompressedArray;
-            }
-
-            @Override
-            boolean hasData(final Buffer buffer) {
-                return true;
-            }
-        };
-
-        final Object multiDimensionalArray = testSubject.getDecompressedTileData(new int[] {0, 0}, new int[] {16, 4});
-        Assertions.assertArrayEquals((float[][]) ArrayFuncs.curl(uncompressedArray, new int[] {16, 4}),
-                (float[][]) multiDimensionalArray);
-    }
-
-    @Test
-    public void doGetUncompressedTileData() throws Exception {
-        final List<String> columnNames = new ArrayList<>();
-        columnNames.add(Compression.COMPRESSED_DATA_COLUMN);
-        columnNames.add(Compression.UNCOMPRESSED_DATA_COLUMN);
-
-        final ElementType<Buffer> primitiveType = ElementType.forBitpix(-32);
-        final Buffer buffer = primitiveType.newBuffer(12 * 4);
-        final float[] decompressedArray = (float[]) Array.newInstance(float.class, 12 * 4);
-        Arrays.fill(decompressedArray, 1.0F);
-        primitiveType.putArray(buffer, decompressedArray);
-
-        final Object[] rowData = new Object[] {new byte[0], decompressedArray};
-        final CompressedImageTiler testSubject = new CompressedImageTiler(null) {
-            @Override
-            void init() {
-                for (final String columnName : columnNames) {
-                    addColumn(columnName);
-                }
-            }
-
-            @Override
-            Object[] getRow(int[] positions, int[] tileDimensions) {
-                return rowData;
-            }
-
-            @Override
-            boolean hasData(final Buffer buffer) {
-                return true;
-            }
-        };
-
-        final Object multiDimensionalArray = testSubject.getDecompressedTileData(new int[] {0, 0}, new int[] {12, 4});
-        Assertions.assertArrayEquals((float[][]) ArrayFuncs.curl(decompressedArray, new int[] {12, 4}),
-                (float[][]) multiDimensionalArray);
-    }
-
-    @Test
-    public void doTestGetTileError() throws Exception {
-        final CompressedImageTiler testSubject = new CompressedImageTiler(null) {
-            @Override
-            void init() {
-
-            }
-
-            @Override
-            int[] getImageDimensions() {
-                return new int[] {1, 2, 4};
-            }
-        };
-
-        Assertions.assertThrows(IOException.class,
-                () -> testSubject.getTile(null, new int[] {1, 1}, new int[0], new int[0]));
-        Assertions.assertThrows(IOException.class,
-                () -> testSubject.getTile(null, new int[] {1, 1, 3}, new int[0], new int[0]));
-        Assertions.assertThrows(IOException.class,
-                () -> testSubject.getTile(null, new int[] {1, 1, 3}, new int[] {2, 2, 2}, new int[0]));
-        Assertions.assertThrows(IOException.class,
-                () -> testSubject.getTile(null, new int[] {1, 1, 3}, new int[] {2, 2, 2}, new int[] {1, 1, 1}));
+                () -> testSubject.getTile(new int[] {1, 1, 3}, new int[0], new int[0]));
+        Assertions.assertThrows(FitsException.class,
+                () -> testSubject.getTile(new int[] {1, 1, 3}, new int[] {2, 2, 2}, new int[0]));
+        Assertions.assertThrows(ArrayIndexOutOfBoundsException.class,
+                () -> testSubject.getTile(new int[] {1, 1, 3}, new int[] {2, 2, 2}, new int[] {1, 1, 1}));
 
         try (final ArrayDataOutput output = new FitsOutputStream(new ByteArrayOutputStream())) {
-            Assertions.assertThrows(IOException.class,
+            Assertions.assertThrows(FitsException.class,
                     () -> testSubject.getTile(output, new int[] {-1, 1, 3}, new int[] {2, 2, 2}, new int[] {1, 1, 1}));
         }
 
         try (final ArrayDataOutput output = new FitsOutputStream(new ByteArrayOutputStream())) {
-            Assertions.assertThrows(Exception.class,
+            Assertions.assertThrows(ArrayIndexOutOfBoundsException.class,
                     () -> testSubject.getTile(output, new int[] {1, 1, 3}, new int[] {2, 2, 2}, new int[] {1, 1, 1}));
         }
     }
 
     @Test
-    public void doTestGetTileOffsetError() {
-        final CompressedImageTiler testSubject = new CompressedImageTiler(null) {
-            @Override
-            void init() {
-
-            }
-
-            @Override
-            int getNumberOfDimensions() {
-                return 2;
-            }
-        };
-
-        // Start at 21, 21 and get offsets for tiles of size 5x5.
-        Assertions.assertArrayEquals(new int[] {1, 1}, testSubject.getTileOffsets(new int[] {21, 21}, new int[] {5, 5}));
-
-        // Start at 21, 21 and get offsets for tiles of size 5x5.
-        Assertions.assertArrayEquals(new int[] {4, 4}, testSubject.getTileOffsets(new int[] {19, 4}, new int[] {5, 5}));
-    }
-
-    @Test
-    public void doTestGetTileIndexesAndRowNumber() throws Exception {
-        final CompressedImageTiler testSubject = new CompressedImageTiler(null) {
-            @Override
-            void init() {
-            }
-
-            @Override
-            int getNumberOfDimensions() {
-                return 2;
-            }
-
-            @Override
-            int[] getTableDimensions() {
-                return new int[] {5, 5};
-            }
-        };
+    public void testGetTileIndexesAndRowNumber() throws Exception {
+        final CompressedImageTiler testSubject = new CompressedImageTiler(
+                makeCompressedHDU(int.class, new int[] {100, 100}, new int[] {20, 20}));
 
         // Image positions are [axis2, axis1]; tile dimensions are [ZTILE2, ZTILE1].
-        Assertions.assertArrayEquals(new int[] {2, 1},
-                testSubject.getTileIndexes(new int[] {150, 250}, new int[] {100, 100}));
-        Assertions.assertEquals(7, testSubject.getRowNumber(new int[] {2, 1}));
+        Assertions.assertEquals(5, testSubject.getTileRowIndex(new int[] {21, 19}));
 
         // Row-wise tiling (ZTILE2 = 1): table row tracks the image row (axis 2).
-        Assertions.assertArrayEquals(new int[] {0, 1115},
-                testSubject.getTileIndexes(new int[] {1115, 0}, new int[] {1, 2112}));
+        final CompressedImageTiler rowWiseTiler = new CompressedImageTiler(
+                makeCompressedHDU(int.class, new int[] {12, 464}));
 
-        final CompressedImageTiler rowWiseTiler = new CompressedImageTiler(null) {
-            @Override
-            void init() {
-            }
-
-            @Override
-            int getNumberOfDimensions() {
-                return 2;
-            }
-
-            @Override
-            int[] getTableDimensions() {
-                return new int[] {1, 4644};
-            }
-        };
-        Assertions.assertEquals(1115, rowWiseTiler.getRowNumber(new int[] {0, 1115}));
+        Assertions.assertEquals(11, rowWiseTiler.getTileRowIndex(new int[] {11, 463}));
+        Assertions.assertEquals(-1, rowWiseTiler.getTileRowIndex(new int[] {13, 0}));
+        Assertions.assertEquals(-1, rowWiseTiler.getTileRowIndex(new int[] {-2, 0}));
     }
 
     @Test
-    public void doTestCutoutPixelValuesAsymmetricCorner() throws Exception {
+    public void testCutoutPixelValuesAsymmetricCorner() throws Exception {
         final File sourceFile = new File("src/test/resources/nom/tam/image/provided/m13_rice.fits");
 
         try (final Fits sourceFits = new Fits(sourceFile, true)) {
@@ -957,96 +563,15 @@ public class CompressedImageTilerTest {
     }
 
     @Test
-    public void doTestGetBlockSize() throws Exception {
-        CompressedImageTiler testSubject = new CompressedImageTiler(null) {
-            @Override
-            void init() {
+    public void testGetBaseType() {
+        Assertions.assertThrows(FitsException.class, () -> makeTiler(String.class, new int[2]));
 
-            }
-
-            @Override
-            int getNumberOfDimensions() {
-                return 0;
-            }
-        };
-
-        Assertions.assertEquals(CompressedImageTiler.DEFAULT_BLOCK_SIZE, testSubject.getBlockSize());
-
-        final Header header = new Header();
-        header.addValue(Compression.ZNAMEn.n(2), Compression.BLOCKSIZE);
-        header.addValue(Compression.ZVALn.n(2), 16);
-        testSubject = new CompressedImageTiler(null) {
-            @Override
-            void init() {
-
-            }
-
-            @Override
-            Header getHeader() {
-                return header;
-            }
-
-            @Override
-            int getNumberOfDimensions() {
-                return 2;
-            }
-        };
-
-        Assertions.assertEquals(16, testSubject.getBlockSize());
+        CompressedImageTiler testSubject = makeTiler(int.class, new int[2]);
+        Assertions.assertEquals(ElementType.forBitpix(32).type(), testSubject.getBufferType().type());
     }
 
     @Test
-    public void doTestGetBaseType() {
-        CompressedImageTiler testSubject = new CompressedImageTiler(null) {
-            @Override
-            void init() {
-
-            }
-
-            @Override
-            int getZBitPix() {
-                // Bad bit pix.
-                return 0;
-            }
-        };
-
-        Assertions.assertEquals("UnknownType", testSubject.getBaseType().getClass().getSimpleName());
-
-        testSubject = new CompressedImageTiler(null) {
-            @Override
-            void init() {
-
-            }
-
-            @Override
-            int getZBitPix() {
-                // Bad bit pix.
-                return 31;
-            }
-        };
-
-        Assertions.assertEquals(ElementType.forBitpix(32).type(), testSubject.getBaseType().type());
-    }
-
-    @Test
-    public void doTestGetTileDimension() {
-        final CompressedImageTiler testSubject = new CompressedImageTiler(null) {
-            @Override
-            void init() {
-            }
-
-            @Override
-            int getNumberOfDimensions() {
-                return 2;
-            }
-        };
-
-        Assertions.assertThrows(FitsException.class, () -> testSubject.getTileDimensionLength(-1));
-        Assertions.assertThrows(FitsException.class, () -> testSubject.getTileDimensionLength(3));
-    }
-
-    @Test
-    public void doTestGetTileOutArray() throws Exception {
+    public void testGetTileOutArray() throws Exception {
         final File sourceFile = new File("src/test/resources/nom/tam/image/provided/m13real_rice.fits");
         try (final Fits sourceFits = new Fits(sourceFile, true);
                 final ArrayDataOutput output = new FitsOutputStream(new ByteArrayOutputStream())) {
@@ -1054,117 +579,16 @@ public class CompressedImageTilerTest {
             final CompressedImageHDU compressedImageHDUFromFile = ((CompressedImageHDU) sourceFits.getHDU(1));
             final CompressedImageHDU compressedImageHDU = new CompressedImageHDU(compressedImageHDUFromFile.getHeader(),
                     compressedImageHDUFromFile.getData());
-            final CompressedImageTiler testSubject = new CompressedImageTiler(compressedImageHDU) {
-                @Override
-                void init() {
-                }
+            final CompressedImageTiler testSubject = new CompressedImageTiler(compressedImageHDU);
 
-                @Override
-                int getNumberOfDimensions() {
-                    return 2;
-                }
-            };
-
-            Assertions.assertThrows(IOException.class, () -> testSubject.getTile(output, new int[] {2, 2}, new int[] {4}));
+            Assertions.assertThrows(FitsException.class,
+                    () -> testSubject.getTile(output, new int[] {2, 2}, new int[] {4}));
         }
     }
 
     @Test
-    public void doTestInitRowRiceQuantizOption() {
-        final CompressedImageTiler testSubject = new CompressedImageTiler(null) {
-            @Override
-            void init() {
-                addColumn(Compression.COMPRESSED_DATA_COLUMN);
-                addColumn(Compression.ZSCALE_COLUMN);
-                addColumn(Compression.ZZERO_COLUMN);
-            }
-        };
-
-        final Object[] row = new Object[] {new byte[] {1, 2, 3}, new double[] {3.45D}, new double[] {6.78D}};
-        final QuantizeOption testOption = new QuantizeOption(new RiceCompressOption());
-        testSubject.initRowOption(testOption, row);
-        Assertions.assertEquals(3.45D, testOption.getBScale(), 0.0D);
-        Assertions.assertEquals(6.78D, testOption.getBZero(), 0.0D);
-
-        // Should pass through ignored.
-        final RiceCompressOption riceOption = new RiceCompressOption();
-        testSubject.initRowOption(riceOption, row);
-    }
-
-    @Test
-    public void doTestInitRowRiceQuantizeOptionDefaultBScale() {
-        final CompressedImageTiler testSubject = new CompressedImageTiler(null) {
-            @Override
-            void init() {
-                addColumn(Compression.COMPRESSED_DATA_COLUMN);
-                addColumn(Compression.ZZERO_COLUMN);
-            }
-        };
-
-        final Object[] row = new Object[] {new byte[] {1, 2, 3}, new double[] {6.78D}};
-        final QuantizeOption testOption = new QuantizeOption(new RiceCompressOption());
-        testSubject.initRowOption(testOption, row);
-
-        Assertions.assertEquals(Double.NaN, testOption.getBScale(), 0.0D);
-        Assertions.assertEquals(6.78D, testOption.getBZero(), 0.0D);
-    }
-
-    @Test
-    public void doTestInitRowRiceQuantizOptionDefaultBZero() {
-        final CompressedImageTiler testSubject = new CompressedImageTiler(null) {
-            @Override
-            void init() {
-                addColumn(Compression.COMPRESSED_DATA_COLUMN);
-                addColumn(Compression.ZSCALE_COLUMN);
-            }
-        };
-
-        final Object[] row = new Object[] {new byte[] {1, 2, 3}, new double[] {2.34D}};
-        final QuantizeOption testOption = new QuantizeOption(new RiceCompressOption());
-        testSubject.initRowOption(testOption, row);
-
-        Assertions.assertEquals(2.34D, testOption.getBScale(), 0.0D);
-        Assertions.assertEquals(Double.NaN, testOption.getBZero(), 0.0D);
-    }
-
-    @Test
-    public void doTestStreamTileNonValidSegment() throws Exception {
-        final CompressedImageTiler testSubject = new CompressedImageTiler(null) {
-
-            @Override
-            void init() {
-            }
-
-            @Override
-            int getZBitPix() {
-                return 32;
-            }
-
-            @Override
-            int[] getTileDimensions() throws FitsException {
-                return new int[] {10, 10};
-            }
-
-            @Override
-            int[] getImageDimensions() {
-                return new int[] {100, 100};
-            }
-
-            @Override
-            int getNumberOfDimensions() {
-                return 2;
-            }
-
-            @Override
-            Object getDecompressedTileData(int[] positions, int[] tileDimensions) throws FitsException {
-                return new int[10][10];
-            }
-
-            @Override
-            int[] getTileIndexes(int[] pixelPositions, int[] tileDimensions) {
-                return new int[] {0, 0};
-            }
-        };
+    public void testStreamTileNonValidSegment() throws Exception {
+        final CompressedImageTiler testSubject = makeTiler(int.class, new int[] {100, 100}, new int[] {10, 10});
         final ByteArrayOutputStream outputByteStream = new ByteArrayOutputStream();
         try (final ArrayDataOutput output = new FitsOutputStream(outputByteStream)) {
             testSubject.getTile(output, new int[] {91, 9}, new int[] {2, 2}, new int[] {1, 1});
@@ -1172,14 +596,14 @@ public class CompressedImageTilerTest {
     }
 
     @Test
-    public void doTestValidSegment() {
+    public void testValidSegment() {
         Assertions.assertFalse(CompressedImageTiler.isValidSegment(-2, 1, 8));
         Assertions.assertFalse(CompressedImageTiler.isValidSegment(8, 1, 6));
         Assertions.assertTrue(CompressedImageTiler.isValidSegment(2, 1, 10));
     }
 
     @Test
-    public void doTestFZStep() throws Exception {
+    public void testFZStep() throws Exception {
         final File sourceFile = new File("src/test/resources/nom/tam/image/provided/m13real_rice.fits");
 
         try (final Fits sourceFits = new Fits(sourceFile, true)) {
