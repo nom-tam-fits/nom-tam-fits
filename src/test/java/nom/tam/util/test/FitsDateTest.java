@@ -80,12 +80,6 @@ public class FitsDateTest {
     }
 
     @Test
-    public void goodEmpty() {
-        Assertions.assertEquals("", testArg(null));
-        Assertions.assertEquals("", testArg("        "));
-    }
-
-    @Test
     public void goodNew() throws FitsException {
         Assertions.assertEquals("1997-07-25T00:00:00.000", FitsDate.getFitsDateString(new FitsDate("1997-07-25").toDate()));
         Assertions.assertEquals("1997-07-25", testArg("1997-07-25"));

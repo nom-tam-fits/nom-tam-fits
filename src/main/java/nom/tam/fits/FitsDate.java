@@ -46,46 +46,94 @@ import java.util.regex.Pattern;
  */
 public class FitsDate implements Comparable<FitsDate> {
 
-    private int year = -1;
+    /** [ms] Java timestamp */
+    private long timestamp;
 
-    private int month = -1;
+    /** Whether the FITS date was specified including the time-of-day components */
+    private boolean showTime;
 
-    private int mday = -1;
-
-    private int hour = -1;
-
-    private int minute = -1;
-
-    private int second = -1;
-
-    private int millisecond = -1;
+    /** Whether the FITS date included sub-second time specification */
+    private boolean showMillis;
 
     /**
-     * Convert a FITS date string to a Java <CODE>Date</CODE> object.
+     * Instantiates FITS timestamp from a Java time, that is milliseconds since the UNIX epoch (1970 Jan 1).
      *
-     * @param  dStr          the FITS date
+     * @param millis [ms] Java time, in milliseconds since 1970 Jan 1.
      *
-     * @throws FitsException if <CODE>dStr</CODE> does not contain a valid FITS date.
+     * @since        1.24
+     *
+     * @see          #FitsDate(Calendar)
+     * @see          #FitsDate(String)
+     * @see          #now()
+     */
+    public FitsDate(long millis) {
+        timestamp = millis;
+        showTime = true;
+        showMillis = true;
+    }
+
+    /**
+     * Instantiates FITS timestamp from its string representation.
+     *
+     * @param calendar A java calendar date instance.
+     * 
+     * @since          1.24
+     * 
+     * @see            #FitsDate(long)
+     * @see            #FitsDate(String)
+     */
+    public FitsDate(Calendar calendar) {
+        this(calendar.getTimeInMillis());
+    }
+
+    /**
+     * Instantiates FITS timestamp from its string representation.
+     *
+     * @param  dStr          A string containi ng a standard FITS / ISO 8601 date representation.
+     *
+     * @throws FitsException if <CODE>dStr</CODE> does not contain a valid FITS datem or if the argument is
+     *                           <code>null</code>.
+     * 
+     * @see                  #FitsDate(Calendar)
+     * @see                  #FitsDate(long)
      */
     public FitsDate(String dStr) throws FitsException {
         // if the date string is null, we are done
         if (dStr == null || dStr.isEmpty()) {
-            return;
+            throw new FitsException("Empty or null date string");
         }
+
+        GregorianCalendar utc = new GregorianCalendar(UTC);
 
         Matcher match = NEW_REGEX.matcher(dStr);
         if (match.matches()) {
             // The regex match ensures we can never get a NumberFormatException here...
-            year = Integer.parseInt(match.group(NEW_FORMAT_YEAR_GROUP));
-            month = getInt(match.group(NEW_FORMAT_MONTH_GROUP));
-            mday = getInt(match.group(NEW_FORMAT_DAY_OF_MONTH_GROUP));
-            hour = getInt(match.group(NEW_FORMAT_HOUR_GROUP));
-            minute = getInt(match.group(NEW_FORMAT_MINUTE_GROUP));
-            second = getInt(match.group(NEW_FORMAT_SECOND_GROUP));
-            millisecond = getMilliseconds(match.group(NEW_FORMAT_MILLISECOND_GROUP));
-            if (millisecond >= 1000) {
-                second++;
-                millisecond -= 1000;
+            utc.set(Calendar.YEAR, parseInt(match.group(NEW_FORMAT_YEAR_GROUP)));
+            utc.set(Calendar.MONTH, parseInt(match.group(NEW_FORMAT_MONTH_GROUP)) - 1);
+            utc.set(Calendar.DAY_OF_MONTH, parseInt(match.group(NEW_FORMAT_DAY_OF_MONTH_GROUP)));
+
+            int h = parseInt(match.group(NEW_FORMAT_HOUR_GROUP));
+            if (h >= 0) {
+                utc.set(Calendar.HOUR_OF_DAY, h);
+                utc.set(Calendar.MINUTE, parseInt(match.group(NEW_FORMAT_MINUTE_GROUP)));
+                utc.set(Calendar.SECOND, parseInt(match.group(NEW_FORMAT_SECOND_GROUP)));
+
+                showTime = true;
+            } else {
+                utc.set(Calendar.HOUR_OF_DAY, 0);
+                utc.set(Calendar.MINUTE, 0);
+                utc.set(Calendar.SECOND, 0);
+
+                showTime = false;
+            }
+
+            int ms = parseMilliseconds(match.group(NEW_FORMAT_MILLISECOND_GROUP));
+            if (ms < 0) {
+                utc.set(Calendar.MILLISECOND, 0);
+                showMillis = false;
+            } else {
+                utc.set(Calendar.MILLISECOND, ms);
+                showMillis = true;
             }
         } else {
             // The regex match ensures we can never get a NumberFormatException here...
@@ -96,17 +144,27 @@ public class FitsDate implements Comparable<FitsDate> {
                 }
                 throw new FitsException("Bad FITS date string \"" + dStr + '"');
             }
-            year = 1900 + getInt(match.group(OLD_FORMAT_YEAR_GROUP));
-            month = getInt(match.group(OLD_FORMAT_MONTH_GROUP));
-            mday = getInt(match.group(OLD_FORMAT_DAY_OF_MONTH_GROUP));
+            utc.set(Calendar.YEAR, 1900 + parseInt(match.group(OLD_FORMAT_YEAR_GROUP)));
+            utc.set(Calendar.MONTH, parseInt(match.group(OLD_FORMAT_MONTH_GROUP)) - 1);
+            utc.set(Calendar.DAY_OF_MONTH, parseInt(match.group(OLD_FORMAT_DAY_OF_MONTH_GROUP)));
+
+            utc.set(Calendar.HOUR_OF_DAY, 0);
+            utc.set(Calendar.MINUTE, 0);
+            utc.set(Calendar.SECOND, 0);
+            utc.set(Calendar.MILLISECOND, 0);
+
+            showTime = false;
+            showMillis = false;
         }
+
+        timestamp = utc.getTimeInMillis();
     }
 
-    private static int getInt(String value) throws NumberFormatException {
+    private static int parseInt(String value) throws NumberFormatException {
         return (value != null) ? Integer.parseInt(value) : -1;
     }
 
-    private static int getMilliseconds(String value) throws NumberFormatException {
+    private static int parseMilliseconds(String value) throws NumberFormatException {
         return (value == null || value.length() <= 1) ? -1 : (int) Math.round(1000.0 * Double.parseDouble(value));
     }
 
@@ -120,12 +178,7 @@ public class FitsDate implements Comparable<FitsDate> {
      * @see    #toCalendar()
      */
     public Date toDate() {
-        GregorianCalendar cal = toCalendar();
-        if (cal == null) {
-            return null;
-        }
-
-        return cal.getTime();
+        return toCalendar().getTime();
     }
 
     /**
@@ -139,13 +192,8 @@ public class FitsDate implements Comparable<FitsDate> {
      * 
      * @see                          #toCalendar()
      */
-    public long toTimeInMillis() throws IllegalStateException {
-        GregorianCalendar cal = toCalendar();
-        if (cal == null) {
-            throw new IllegalStateException("date was not set or initialized");
-        }
-
-        return cal.getTimeInMillis();
+    public final long getTimeInMillis() throws IllegalStateException {
+        return timestamp;
     }
 
     /**
@@ -155,53 +203,20 @@ public class FitsDate implements Comparable<FitsDate> {
      * 
      * @since  1.24
      * 
-     * @see    #toTimeInMillis()
+     * @see    #getTimeInMillis()
      */
     public GregorianCalendar toCalendar() {
-        if (month == -1) {
-            return null;
-        }
-
         GregorianCalendar cal = new GregorianCalendar(UTC);
-
-        if (year > 0) {
-            cal.set(Calendar.ERA, GregorianCalendar.AD);
-            cal.set(Calendar.YEAR, year);
-        } else {
-            cal.set(Calendar.ERA, GregorianCalendar.BC);
-            cal.set(Calendar.YEAR, 1 - year);
-        }
-        cal.set(Calendar.MONTH, month - 1);
-        cal.set(Calendar.DAY_OF_MONTH, mday);
-
-        if (hour == -1) {
-            cal.set(Calendar.HOUR_OF_DAY, 0);
-            cal.set(Calendar.MINUTE, 0);
-            cal.set(Calendar.SECOND, 0);
-            cal.set(Calendar.MILLISECOND, 0);
-        } else {
-            cal.set(Calendar.HOUR_OF_DAY, hour);
-            cal.set(Calendar.MINUTE, minute);
-            cal.set(Calendar.SECOND, second);
-            if (millisecond == -1) {
-                cal.set(Calendar.MILLISECOND, 0);
-            } else {
-                cal.set(Calendar.MILLISECOND, millisecond);
-            }
-        }
+        cal.setTimeInMillis(timestamp);
         return cal;
     }
 
     @Override
     public String toString() {
-        if (month == -1) {
-            return "";
-        }
-
         // Delegate to the centralized Date -> FITS formatter, but keep the original ".000"
         // omission for values parsed without a fractional-seconds component.
-        String formatted = getFitsDateString(toCalendar(), hour != -1);
-        if (hour != -1 && millisecond == -1) {
+        String formatted = getFitsDateString(timestamp, showTime);
+        if (showTime && !showMillis) {
             return formatted.substring(0, formatted.lastIndexOf('.'));
         }
         return formatted;
@@ -221,43 +236,25 @@ public class FitsDate implements Comparable<FitsDate> {
 
     @Override
     public int hashCode() {
-        return Integer.hashCode(year) ^ Integer.hashCode(month) ^ Integer.hashCode(mday) ^ Integer.hashCode(hour)
-                ^ Integer.hashCode(minute) ^ Integer.hashCode(second) ^ Integer.hashCode(millisecond);
+        return Long.hashCode(timestamp) ^ Boolean.hashCode(showTime) ^ Boolean.hashCode(showMillis);
     }
 
     @Override
     public int compareTo(FitsDate fitsDate) {
-        int result = Integer.compare(year, fitsDate.year);
-        if (result != 0) {
-            return result;
-        }
+        return Long.compare(timestamp, fitsDate.timestamp);
+    }
 
-        result = Integer.compare(month, fitsDate.month);
-        if (result != 0) {
-            return result;
-        }
-
-        result = Integer.compare(mday, fitsDate.mday);
-        if (result != 0) {
-            return result;
-        }
-
-        result = Integer.compare(hour, fitsDate.hour);
-        if (result != 0) {
-            return result;
-        }
-
-        result = Integer.compare(minute, fitsDate.minute);
-        if (result != 0) {
-            return result;
-        }
-
-        result = Integer.compare(second, fitsDate.second);
-        if (result != 0) {
-            return result;
-        }
-
-        return Integer.compare(millisecond, fitsDate.millisecond);
+    /**
+     * Instantiates FITS timestamp for the current instant (at millisecond precision).
+     *
+     * @return a new FITS timestamp instance initialized with the current time.
+     *
+     * @since  1.24
+     *
+     * @see    #FitsDate(long)
+     */
+    public static FitsDate now() {
+        return new FitsDate(System.currentTimeMillis());
     }
 
     /**
@@ -430,7 +427,7 @@ public class FitsDate implements Comparable<FitsDate> {
     }
 
     /**
-     * Converts a {@link Calendar} era/year pair into the signed FITS year (BC 1 is FITS 0, BC 2 is FITS -1, etc.).
+     * Converts a calendar era/year pair into the signed FITS year (BC 1 is FITS 0, BC 2 is FITS -1, etc.).
      */
     private static int toFitsYear(int era, int calendarYear) {
         if (era == GregorianCalendar.BC) {
