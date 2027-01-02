@@ -31,6 +31,7 @@ Feature release with a security fix.
  
  - [#924] Simplified `FitsFactory` settings handling.
 
+ - [#933] Fix row length and null markers when editing ASCII tables. (by @mislam09)
 
 ## [1.23.1] - 2026-11-01
 
