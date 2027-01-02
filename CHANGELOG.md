@@ -21,6 +21,8 @@ Feature release with a security fix.
  
  - [#924] Added `Data.getProjectedReadSize()` to return the expected size of a FITS data segment, as stored in the FITS, including both the regular n-dimensional data, as well as any data residing on the heap. While not exact, especially given the Java vs. FITS type differences, the returned value may provide a ballpark estimate of the memory requirements for loading FITS data into RAM. (by @attipaci)
  
+ - [#933] Fix row length and null markers when editing ASCII tables. (by @mislam09)
+ 
 ### Changed
 
  - [#924] `ImageTiler.getCompleteImage()`, and some variants of the `ImageTiler.getTile()` methods can now throw a `ReadBoundsException` also,  if the image or tile size exceeds the read bounds configured, or and `ArrayIndexOutOfBoundsException` if the tile is too big to fit into a flattened Java array. (by @attipaci, thanks to @NathanCss)
